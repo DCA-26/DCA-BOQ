@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git -C \"C:/Users/Ritesh/OneDrive/Desktop/dca-erp\" status)",
+      "Bash(supabase --version)",
+      "Bash(psql --version)",
+      "Bash(npm -v)",
+      "Bash(npm install *)",
+      "Bash(npm view *)",
+      "Bash(npx tsc *)",
+      "Bash(npm run *)",
+      "PowerShell(npm run *)",
+      "Bash(npx next *)",
+      "PowerShell(npx tsc --noEmit)",
+      "PowerShell(npx next build)",
+      "Bash(npm test *)"
+    ]
+  }
+}
