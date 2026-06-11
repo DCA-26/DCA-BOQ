@@ -10,6 +10,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Dialog, DialogHeader, DialogFooter } from "@/components/ui/dialog";
 import { createBoqAction } from "@/app/(app)/boqs/actions";
+import {
+  BOQ_TYPES,
+  BOQ_TYPE_LABELS,
+  BOQ_MODES,
+  BOQ_MODE_LABELS,
+  type BoqType,
+  type BoqMode,
+} from "@/lib/validations/boq";
 
 type ProjectOption = { id: string; name: string; project_code: string | null };
 
@@ -23,12 +31,16 @@ export function BoqCreateDialog({ projects }: { projects: ProjectOption[] }) {
 
   const [projectId, setProjectId] = useState("");
   const [title, setTitle] = useState("");
+  const [boqType, setBoqType] = useState<BoqType | "">("");
+  const [boqMode, setBoqMode] = useState<BoqMode>("detailed");
   const [description, setDescription] = useState("");
 
   function reset() {
     setError(null);
     setProjectId("");
     setTitle("");
+    setBoqType("");
+    setBoqMode("detailed");
     setDescription("");
   }
 
@@ -40,6 +52,8 @@ export function BoqCreateDialog({ projects }: { projects: ProjectOption[] }) {
     const result = await createBoqAction({
       project_id: projectId,
       title,
+      boq_type: boqType,
+      boq_mode: boqMode,
       description,
     });
 
@@ -88,8 +102,8 @@ export function BoqCreateDialog({ projects }: { projects: ProjectOption[] }) {
             </DialogFooter>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-2">
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            <div className="space-y-1.5">
               <Label htmlFor="project_id">Project</Label>
               <Select
                 id="project_id"
@@ -108,7 +122,7 @@ export function BoqCreateDialog({ projects }: { projects: ProjectOption[] }) {
               </Select>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label htmlFor="title">Title</Label>
               <Input
                 id="title"
@@ -120,12 +134,50 @@ export function BoqCreateDialog({ projects }: { projects: ProjectOption[] }) {
               />
             </div>
 
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="boq_type">Type</Label>
+                <Select
+                  id="boq_type"
+                  value={boqType}
+                  onChange={(e) => setBoqType(e.target.value as BoqType)}
+                  disabled={submitting}
+                  required
+                >
+                  <option value="">Select a type…</option>
+                  {BOQ_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {BOQ_TYPE_LABELS[t]}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="boq_mode">Mode</Label>
+                <Select
+                  id="boq_mode"
+                  value={boqMode}
+                  onChange={(e) => setBoqMode(e.target.value as BoqMode)}
+                  disabled={submitting}
+                >
+                  {BOQ_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {BOQ_MODE_LABELS[m]}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
               <Label htmlFor="description">Description (optional)</Label>
               <Textarea
                 id="description"
+                rows={2}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
+                placeholder="Notes for this BOQ (optional)"
                 disabled={submitting}
               />
             </div>
@@ -142,7 +194,7 @@ export function BoqCreateDialog({ projects }: { projects: ProjectOption[] }) {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={submitting || !projectId}>
+              <Button type="submit" disabled={submitting || !projectId || !boqType}>
                 {submitting ? "Creating…" : "Create & edit"}
               </Button>
             </DialogFooter>

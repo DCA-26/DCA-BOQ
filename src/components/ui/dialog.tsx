@@ -9,10 +9,12 @@ import { cn } from "@/lib/utils";
 export function Dialog({
   open,
   onOpenChange,
+  className,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  className?: string;
   children: React.ReactNode;
 }) {
   React.useEffect(() => {
@@ -34,7 +36,7 @@ export function Dialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 sm:items-center"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm sm:items-center"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onOpenChange(false);
       }}
@@ -42,7 +44,10 @@ export function Dialog({
       <div
         role="dialog"
         aria-modal="true"
-        className="w-full max-w-lg rounded-lg border bg-card p-6 shadow-lg"
+        className={cn(
+          "w-full max-w-md rounded-xl border bg-card p-5 shadow-xl",
+          className,
+        )}
       >
         {children}
       </div>
@@ -58,10 +63,10 @@ export function DialogHeader({
   description?: string;
 }) {
   return (
-    <div className="mb-4 space-y-1">
-      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+    <div className="mb-4 space-y-0.5">
+      <h2 className="text-base font-semibold tracking-tight">{title}</h2>
       {description && (
-        <p className="text-sm text-muted-foreground">{description}</p>
+        <p className="text-[13px] text-muted-foreground">{description}</p>
       )}
     </div>
   );
@@ -70,7 +75,7 @@ export function DialogHeader({
 export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("mt-6 flex justify-end gap-2", className)}
+      className={cn("mt-5 flex justify-end gap-2", className)}
       {...props}
     />
   );

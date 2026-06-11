@@ -63,7 +63,7 @@ export function TenderCreateDialog({ boqs }: { boqs: FinalizedBoq[] }) {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogHeader
           title="New tender"
-          description="Raise a tender from a finalized BOQ. A tender number is assigned automatically."
+          description="Raise a tender from a client-approved BOQ. A tender number is assigned automatically."
         />
 
         {error && (
@@ -75,7 +75,7 @@ export function TenderCreateDialog({ boqs }: { boqs: FinalizedBoq[] }) {
         {noBoqs ? (
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              You don&apos;t have any finalized BOQs yet. A BOQ must be approved
+              You don&apos;t have any approved BOQs yet. A BOQ must be approved
               by the client before you can raise a tender from it.
             </p>
             <DialogFooter>

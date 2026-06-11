@@ -1,91 +1,109 @@
-# UI_SPEC.md — Interface Specification
+# UI_SPEC.md — Interface Specification (Final)
 
-Mobile-first, responsive to desktop. Shadcn/UI on Tailwind. Indian currency `₹ XX,XX,XXX`, dates `DD MMM YYYY`. Exports branded "Design Consultant Architect (DCA)".
+Mobile-first, responsive to desktop. Shadcn/UI on Tailwind. `₹ XX,XX,XXX`, `DD MMM YYYY`. DCA branding on exports.
 
 ---
 
-## Navigation (sidebar)
-
-Each role sees only its items:
+## Navigation (sidebar per role)
 
 | Item | Admin | Sr | Jr | Client | Contractor |
 |---|---|---|---|---|---|
 | Dashboard | ✅ | ✅ | ✅ | portal | ✅ |
-| Projects | ✅ | ✅ | ✅ | ❌ | ❌ |
-| All BOQs | ✅ | ✅ | ✅ | ❌ | ❌ |
+| Projects | ✅ | ✅ | ✅ | ✅ (own) | ❌ |
+| BOQs | ✅ "All BOQs" | ✅ "BOQ Reviews" | ✅ "My BOQs" | ❌ | ❌ |
 | BOQ Library | ✅ | ✅ | view | ❌ | ❌ |
-| My Tasks | ❌ | ❌ | ✅ | ❌ | ❌ |
 | Tenders | ✅ | ✅ | ✅ | ❌ | ✅ |
 | BOQ Aggregator | ✅ | ✅ | ✅ | ❌ | ❌ |
-| Team | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Users | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Activity | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Team | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Activity | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Notifications | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Settings | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Settings | ✅ | ❌ | ❌ | ❌ | ❌ |
+
+Sidebar footer: user avatar initial, name, role label, collapse toggle, logout.
 
 ---
 
-## Dashboards
+## Screens
 
-- **Admin:** project stats, BOQ status pie chart, user count, recent activity, entry to user management.
-- **Sr. Architect:** action cards for BOQs pending review; tenders awaiting evaluation.
+### Setup wizard (first-run only)
+Step 1: org name. Step 2: name, phone, company. "Complete Setup" button. Shows only when no org_settings + no profile.
+
+### Dashboard
+- **Admin:** "Welcome back, {name}" + stats grid (total/active/completed projects, team count) + recent projects (top 5) + recent activity (8 entries, admin only).
+- **Sr. Architect:** assigned projects + BOQs pending review action cards.
 - **Jr. Architect:** task cards — Drafts (N) / Revision Required (N) / Tenders Published (N).
-- **Client:** clean portal — current BOQ, Approve / Request Revision, no internal chrome, no rates hidden (client sees all financials).
-- **Contractor:** invited tenders with live deadline countdowns and per-tender bid status.
+- **Client:** own projects only → BOQs tab auto-selected.
+- **Contractor:** invited tenders + deadline countdowns. No projects.
 
----
-
-## Key screens
+### Projects list
+"New Project" (Admin/Sr only), search (name/location), status filter pills (All + 6 statuses), project cards → navigate to detail. Empty state with conditional create button.
 
 ### Project detail
-Header with name, status badge, status dropdown; meta row (Location, Client, Start Date, Type). Tabs: Overview · Team · BOQs (count badge). (Matches the existing reference screens.)
+Header: name, status badge, status dropdown (Admin/Sr). Meta row: location, client, start date, type. Tabs: Overview / Team / BOQs (count badge). Client sees BOQs tab only.
 
-### Material library
-Title + "Add Item". Search field + category dropdown. Table: Item Name (+ description line) · Category badge · Unit · Rate (₹) · GST % · Actions (edit/delete). (Matches existing reference.)
+### Team management (global — Admin only)
+Search + role filter, user table (name, contact, role badge, company, status), "Add Member" dialog (name, email, role, phone, company). Non-admins see "Access Restricted."
 
-### BOQ editor (most important screen)
-- Spreadsheet-like, grouped by sections; drag to reorder sections and items.
-- "Add Section" prompts for a **section type** (Civil / Electrical / Plumbing / Interior / HVAC / Fire Safety / Finishing / Landscaping / Other) + name; per-section "Add Item" + "Import from Library".
-- Each item row shows **short description** (one-line default) inline; an expand/▸ toggle reveals/edits the **detailed description** (dimensions, colour, size, finish, grade). Detailed description is optional.
-- Import modal: searchable, category tabs, multi-select, inject into current section.
-- Inline editable cells; auto-calc on every keystroke (path depends on section type).
-- Sticky summary panel: Subtotal · GST breakdown · Grand Total.
-- Autosave indicator ("Saved" / "Saving…" / "Save failed"); 30s cadence.
-- Status banner + actions appropriate to role and state (Submit / Reject+comment / Approve & Dispatch).
-- "Version History" entry; rejection/revision notes shown prominently when present.
+### Team management (inline on project)
+Add member row (select user + role). Admin sees Sr+Jr options; Sr sees Jr only. Team list with remove button. Remove sets status=removed, logs activity, notifies.
+
+### BOQs list
+Role-aware: Admin sees all 7 statuses; Sr sees pending_sr_review through client_approved ("X BOQs awaiting your review" banner); Jr sees own BOQs only. Table: title/type/mode/version, project name/location, grand total, status badge.
+
+### BOQ Editor
+Two-column at xl: sections+items left, approval panel right (340px).
+- **Header:** BOQ title, status badge, version, Save button.
+- **Totals bar:** Sub Total, Total GST, Grand Total (3 cards).
+- **Sections:** collapsible BOQSectionBlock per section, "Add Section" (dashed button).
+- **Section block:** header (name, item count, total, delete), table (grip handle, item name, description, unit, qty, rate, GST%, amount, GST, total, delete), "Add Item" + "From Library" buttons. Read-only mode hides grip + delete.
+- **Item row:** inline inputs, select for unit (18 options) and GST (0/5/9/12/18/28), auto-calc on change. Expand toggle for detailed_description.
+- **Library picker modal:** search + category pills (dynamic), items table with checkbox, selected count + Insert(N) button. Inserts with qty=1 and library rate.
+- **Autosave:** 30s, "Saved"/"Saving…"/"Save failed" indicator.
+
+### Approval panel (right column)
+Status badge + version. Notes textarea. Role-based action buttons:
+- Jr (draft): "Submit for Review"
+- Jr (revision_required/client_revision): "Resubmit"
+- Sr (pending_sr_review): "Approve" / "Request Revision"
+- Sr (sr_approved): "Send to Client"
+- Client (client_review): "Approve BOQ" / "Request Revision"
+
+History timeline: reverse-chronological approval_history entries.
+
+### Create BOQ dialog
+Fields: title (required), boq_type (9-option select, required), boq_mode (3-option select, default: detailed).
+
+### Create Project dialog
+Fields: name (required), type (6-option select, required), start date, location, client (select from active clients).
 
 ### Client portal (BOQ view)
-Read-only sections with totals and T&Cs; per-item "Add remark" when requesting revision; Approve / Request Revision (with required overall note).
+Read-only with all financials. Per-item "Add remark" when requesting revision. Approve / Request Revision (required overall note).
 
-### Tender — contractor bid form (mobile-first)
-Rows: Item · Unit · Quantity · "Your Rate (₹/unit)" input · live amount. Running total at bottom. Save Draft / Submit Final (confirm modal). Post-submit read-only with "Request Rate Negotiation".
+### Contractor bid form (mobile-first)
+Item/unit/qty/short_description + rate input + live amount. Running total. Save Draft / Submit Final. Post-submit: read-only + "Request Rate Negotiation."
 
 ### Comparison matrix (Sr/Admin)
-Rows = items by section; columns = Architect Rate + each contractor (rate + deviation %). Color cells (green/red/orange). Section subtotals; grand total row with gold L1 column + badge. Export PDF (A3) / Excel. "Award to L1".
+Items by section × contractors. Rate + deviation %. Colors: green ±5%, red >+5%, orange <-5%. Gold L1 column. Export PDF (A3) / Excel. "Award to L1."
 
 ### BOQ aggregator
-Project BOQ list with checkboxes (number, title, status, grand total). Live summary panel (selected list, combined subtotal/GST/grand total). Name field; Save; Export PDF/Excel. Saved aggregations list.
+Project BOQ list with checkboxes. Live summary panel. Name + Save + Export PDF/Excel.
+
+### Activity log (Admin only)
+100 most recent entries. Color-coded action icons (blue/amber/emerald/red/purple/slate). Shows: action, details, performer, timestamp.
 
 ### Notifications
-Bell with unread badge; list with title, message, timestamp, read state; deep links; "mark all read".
+Bell + unread badge. Title, message, timestamp, read/unread. Click marks read. "Mark all read." Types color-coded: info (blue), assignment (emerald), removal (red), project_update (amber), system (slate).
+
+### Settings (Admin only)
+Fields: org name, currency, phone, email, address. Save button.
 
 ---
 
-## Component states (always design these)
-
-Loading · empty · error · permission-denied · success/confirmation. Empty states use the documented copy (e.g. "No items found for '{query}'.").
-
----
+## Component states (always design)
+Loading · empty · error · permission-denied · success/confirmation.
 
 ## Formatting helpers
+Currency: `₹ XX,XX,XXX` (Indian grouping). Dates: `DD MMM YYYY`. Status badges: consistent colors. Deviation colors: matrix only.
 
-- Currency: Indian grouping, prefix `₹`, e.g. `₹ 44,85,000`.
-- Dates: `DD MMM YYYY`, e.g. `16 Mar 2026`.
-- Status badges: consistent color per status across the app.
-- Deviation colors in matrix only; never reuse them for unrelated status.
-
----
-
-## Accessibility & responsiveness
-
-Touch targets ≥ 44px; tables collapse to stacked cards on mobile where practical (bid form especially); all interactive controls keyboard-reachable; color is never the only signal (pair with text/badge).
+## Accessibility
+Touch targets ≥ 44px. Tables → stacked cards on mobile. Keyboard reachable. Color never sole signal.

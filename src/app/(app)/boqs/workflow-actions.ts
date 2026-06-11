@@ -7,27 +7,35 @@ import {
   createNotification,
   notifyBoqDispatched,
 } from "@/lib/notifications";
+import { recordApproval } from "@/lib/audit";
 import {
   submitBoqSchema,
+  srApproveBoqSchema,
+  requestBoqRevisionSchema,
   dispatchBoqSchema,
-  returnBoqSchema,
   type BoqStatus,
 } from "@/lib/validations/boq";
 
 // =============================================================================
-// BOQ workflow state machine (CLAUDE.md §7), internal half.
-//   jr/sr/admin : draft → internal_review                 (submit; writes version)
-//   sr/admin    : internal_review|revision_required → client_dispatched (dispatch)
-//   sr/admin    : internal_review|revision_required → draft (reject / re-open)
-// The client transitions (approve → finalized, request revision) live in the
-// client portal (Step 8). RLS (`boqs_update_internal` = can_edit_boq) is the real
-// boundary; these actions additionally enforce role + the exact source status,
-// because can_edit_boq is status-agnostic. Version snapshots fire automatically
-// via the DB trigger on entry into internal_review/finalized (migration 5).
+// BOQ workflow state machine (CLAUDE.md §9), internal half.
+//   jr/sr/admin : draft → pending_sr_review                       (submit; v1+)
+//                 revision_required|client_revision → pending_sr_review (resubmit)
+//   sr/admin    : pending_sr_review → sr_approved                 (approve)
+//                 pending_sr_review → revision_required            (request revision)
+//                 sr_approved → client_review                      (send to client)
+// The client transitions (approve → client_approved, request revision →
+// client_revision) live in the client portal. RLS (`boqs_update_internal` =
+// can_edit_boq) is the real boundary; these actions additionally enforce role +
+// the exact source status, because can_edit_boq is status-agnostic. Version
+// snapshots fire automatically via the DB trigger on entry into
+// pending_sr_review / client_approved (migration 15).
 // =============================================================================
 
 const CAN_SUBMIT = ["admin", "sr_architect", "jr_architect"] as const;
 const CAN_REVIEW = ["admin", "sr_architect"] as const;
+
+// Statuses a Jr/Sr can (re)submit from.
+const RESUBMITTABLE: BoqStatus[] = ["draft", "revision_required", "client_revision"];
 
 export type ActionResult =
   | { ok: true; status: BoqStatus }
@@ -72,13 +80,22 @@ async function loadBoq(
   return { ok: true, boq: data as LoadedBoq };
 }
 
+async function projectName(supabase: DbClient, projectId: string): Promise<string> {
+  const { data } = await supabase
+    .from("projects")
+    .select("name")
+    .eq("id", projectId)
+    .maybeSingle();
+  return (data as { name: string } | null)?.name ?? "Project";
+}
+
 // ---------------------------------------------------------------------------
-// SUBMIT FOR REVIEW — draft → internal_review. Requires at least one section
-// and one item (an empty BOQ can't be reviewed). The version snapshot is written
-// by the DB trigger on this transition.
+// SUBMIT / RESUBMIT FOR REVIEW — draft|revision_required|client_revision →
+// pending_sr_review. Requires at least one item (an empty BOQ can't be reviewed).
+// The version snapshot is written by the DB trigger on this transition.
 // ---------------------------------------------------------------------------
 export async function submitBoqForReviewAction(input: unknown): Promise<ActionResult> {
-  const { userId } = await requireRole([...CAN_SUBMIT]);
+  const { userId, profile } = await requireRole([...CAN_SUBMIT]);
 
   const parsed = submitBoqSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid request." };
@@ -89,8 +106,11 @@ export async function submitBoqForReviewAction(input: unknown): Promise<ActionRe
   if (!loaded.ok) return loaded;
   const boq = loaded.boq;
 
-  if (boq.status !== "draft") {
-    return { ok: false, error: "Only a draft BOQ can be submitted for review." };
+  if (!RESUBMITTABLE.includes(boq.status)) {
+    return {
+      ok: false,
+      error: "This BOQ can't be submitted for review from its current state.",
+    };
   }
 
   // Must have content. Count items (an item implies a section).
@@ -107,9 +127,9 @@ export async function submitBoqForReviewAction(input: unknown): Promise<ActionRe
 
   const { data, error } = await supabase
     .from("boqs")
-    .update({ status: "internal_review" })
+    .update({ status: "pending_sr_review" })
     .eq("id", boq_id)
-    .eq("status", "draft") // guard against a concurrent transition
+    .in("status", RESUBMITTABLE) // guard against a concurrent transition
     .select("id");
 
   if (error) return { ok: false, error: friendly(error.message) };
@@ -117,7 +137,26 @@ export async function submitBoqForReviewAction(input: unknown): Promise<ActionRe
     return { ok: false, error: "You don't have permission to submit this BOQ." };
   }
 
-  // In-app heads-up to the project's Sr Architect (no email — not in §8).
+  // Timeline entry — a first submit vs a resubmit after a revision request.
+  await recordApproval(supabase, {
+    boqId: boq_id,
+    action: boq.status === "draft" ? "submitted" : "resubmitted",
+    performedBy: userId,
+    performedByName: profile.full_name,
+    fromStatus: boq.status,
+    toStatus: "pending_sr_review",
+  });
+
+  // A resubmit after a client revision closes out any open client request.
+  if (boq.status === "client_revision") {
+    await supabase
+      .from("client_revision_requests")
+      .update({ status: "resolved" })
+      .eq("boq_id", boq_id)
+      .eq("status", "pending");
+  }
+
+  // In-app heads-up to the project's Sr Architect (no email — not in §10).
   const { data: project } = await supabase
     .from("projects")
     .select("sr_architect_id, name")
@@ -129,7 +168,7 @@ export async function submitBoqForReviewAction(input: unknown): Promise<ActionRe
       userId: srId,
       type: "boq_submitted",
       title: `BOQ awaiting your review — ${boq.boq_number ?? boq.title}`,
-      message: `${(project as { name: string }).name}: a BOQ has been submitted for internal review.`,
+      message: `${(project as { name: string }).name}: a BOQ has been submitted for review.`,
       referenceId: boq_id,
       referenceType: "boq",
     });
@@ -137,86 +176,77 @@ export async function submitBoqForReviewAction(input: unknown): Promise<ActionRe
 
   revalidatePath(`/boqs/${boq_id}`);
   revalidatePath("/boqs");
-  return { ok: true, status: "internal_review" };
+  return { ok: true, status: "pending_sr_review" };
 }
 
 // ---------------------------------------------------------------------------
-// DISPATCH TO CLIENT — internal_review|revision_required → client_dispatched.
-// Sr/Admin only. Stamps reviewer + dispatch date + client identity, then emails
-// the client (trigger #1). Re-dispatch after a revision is the same action.
+// APPROVE (internal) — pending_sr_review → sr_approved. Sr/Admin only. This is
+// the explicit intermediate state: the Sr approves internally, then dispatches
+// to the client as a separate action (CLAUDE.md §9).
 // ---------------------------------------------------------------------------
-export async function dispatchBoqAction(input: unknown): Promise<ActionResult> {
-  const { userId } = await requireRole([...CAN_REVIEW]);
+export async function srApproveBoqAction(input: unknown): Promise<ActionResult> {
+  const { userId, profile } = await requireRole([...CAN_REVIEW]);
 
-  const parsed = dispatchBoqSchema.safeParse(input);
-  if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input." };
-  }
-  const { boq_id, client_name, client_email, validity_days, message } = parsed.data;
+  const parsed = srApproveBoqSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid request." };
+  const { boq_id } = parsed.data;
 
   const supabase = createClient();
   const loaded = await loadBoq(supabase, boq_id);
   if (!loaded.ok) return loaded;
   const boq = loaded.boq;
 
-  if (boq.status !== "internal_review" && boq.status !== "revision_required") {
-    return {
-      ok: false,
-      error: "This BOQ isn't ready to dispatch. It must be under internal review.",
-    };
+  if (boq.status !== "pending_sr_review") {
+    return { ok: false, error: "Only a BOQ awaiting review can be approved." };
   }
 
   const { data, error } = await supabase
     .from("boqs")
-    .update({
-      status: "client_dispatched",
-      reviewed_by: userId,
-      dispatch_date: new Date().toISOString(),
-      client_name,
-      client_email,
-      validity_days: validity_days ?? boq.validity_days,
-    })
+    .update({ status: "sr_approved", reviewed_by: userId })
     .eq("id", boq_id)
-    .in("status", ["internal_review", "revision_required"])
+    .eq("status", "pending_sr_review")
     .select("id");
 
   if (error) return { ok: false, error: friendly(error.message) };
   if (!data || data.length === 0) {
-    return { ok: false, error: "You don't have permission to dispatch this BOQ." };
+    return { ok: false, error: "You don't have permission to approve this BOQ." };
   }
 
-  const { data: project } = await supabase
-    .from("projects")
-    .select("name")
-    .eq("id", boq.project_id)
-    .maybeSingle();
-
-  await notifyBoqDispatched({
+  await recordApproval(supabase, {
     boqId: boq_id,
-    boqNumber: boq.boq_number,
-    title: boq.title,
-    projectName: (project as { name: string } | null)?.name ?? "Project",
-    clientEmail: client_email,
-    clientName: client_name,
-    validityDays: validity_days ?? boq.validity_days,
-    message,
+    action: "sr_approved",
+    performedBy: userId,
+    performedByName: profile.full_name,
+    fromStatus: "pending_sr_review",
+    toStatus: "sr_approved",
   });
+
+  // Let the author know it cleared review and is ready to dispatch.
+  if (boq.created_by && boq.created_by !== userId) {
+    await createNotification({
+      userId: boq.created_by,
+      type: "boq_sr_approved",
+      title: `Approved — ${boq.boq_number ?? boq.title}`,
+      message: "A Senior Architect approved this BOQ. It's ready to send to the client.",
+      referenceId: boq_id,
+      referenceType: "boq",
+    });
+  }
 
   revalidatePath(`/boqs/${boq_id}`);
   revalidatePath("/boqs");
-  return { ok: true, status: "client_dispatched" };
+  return { ok: true, status: "sr_approved" };
 }
 
 // ---------------------------------------------------------------------------
-// RETURN TO DRAFT — internal_review|revision_required → draft. Sr/Admin only.
-// From internal_review this is a rejection (revision_count++); from
-// revision_required it's re-opening for edits after a client change request.
-// A note is always recorded in boq_revision_notes and sent to the creator.
+// REQUEST REVISION (Sr) — pending_sr_review → revision_required. Sr/Admin only.
+// A note is always recorded and sent to the author, who edits and resubmits.
+// revision_count tracks these Sr-reject cycles.
 // ---------------------------------------------------------------------------
-export async function returnBoqToDraftAction(input: unknown): Promise<ActionResult> {
-  const { userId } = await requireRole([...CAN_REVIEW]);
+export async function requestBoqRevisionAction(input: unknown): Promise<ActionResult> {
+  const { userId, profile } = await requireRole([...CAN_REVIEW]);
 
-  const parsed = returnBoqSchema.safeParse(input);
+  const parsed = requestBoqRevisionSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input." };
   }
@@ -227,23 +257,18 @@ export async function returnBoqToDraftAction(input: unknown): Promise<ActionResu
   if (!loaded.ok) return loaded;
   const boq = loaded.boq;
 
-  if (boq.status !== "internal_review" && boq.status !== "revision_required") {
+  if (boq.status !== "pending_sr_review") {
     return {
       ok: false,
-      error: "This BOQ can't be sent back from its current state.",
+      error: "You can only request a revision on a BOQ that's awaiting review.",
     };
   }
 
-  // A rejection from internal_review counts as a new revision cycle.
-  const isRejection = boq.status === "internal_review";
-  const updateFields: Record<string, unknown> = { status: "draft" };
-  if (isRejection) updateFields.revision_count = boq.revision_count + 1;
-
   const { data, error } = await supabase
     .from("boqs")
-    .update(updateFields)
+    .update({ status: "revision_required", revision_count: boq.revision_count + 1 })
     .eq("id", boq_id)
-    .in("status", ["internal_review", "revision_required"])
+    .eq("status", "pending_sr_review")
     .select("id");
 
   if (error) return { ok: false, error: friendly(error.message) };
@@ -261,14 +286,28 @@ export async function returnBoqToDraftAction(input: unknown): Promise<ActionResu
     .limit(1)
     .maybeSingle();
 
+  const versionNumber =
+    (latest as { version_number: number } | null)?.version_number ?? null;
+
   await supabase.from("boq_revision_notes").insert({
     boq_id,
-    version_number: (latest as { version_number: number } | null)?.version_number ?? null,
+    version_number: versionNumber,
     note_text: note,
     created_by: userId,
   });
 
-  // Notify the BOQ's creator (the Jr who drafted it) — in-app, no email (§8).
+  await recordApproval(supabase, {
+    boqId: boq_id,
+    action: "sr_rejected",
+    performedBy: userId,
+    performedByName: profile.full_name,
+    fromStatus: "pending_sr_review",
+    toStatus: "revision_required",
+    notes: note,
+    versionNumber,
+  });
+
+  // Notify the BOQ's author (the Jr who drafted it) — in-app, no email (§10).
   if (boq.created_by && boq.created_by !== userId) {
     await createNotification({
       userId: boq.created_by,
@@ -282,5 +321,76 @@ export async function returnBoqToDraftAction(input: unknown): Promise<ActionResu
 
   revalidatePath(`/boqs/${boq_id}`);
   revalidatePath("/boqs");
-  return { ok: true, status: "draft" };
+  return { ok: true, status: "revision_required" };
+}
+
+// ---------------------------------------------------------------------------
+// SEND TO CLIENT — sr_approved → client_review. Sr/Admin only. Stamps the
+// client identity + dispatch date, then emails the client (trigger #1). This is
+// now a separate step from the internal approval (CLAUDE.md §9).
+// ---------------------------------------------------------------------------
+export async function dispatchBoqAction(input: unknown): Promise<ActionResult> {
+  const { userId, profile } = await requireRole([...CAN_REVIEW]);
+
+  const parsed = dispatchBoqSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input." };
+  }
+  const { boq_id, client_name, client_email, validity_days, message } = parsed.data;
+
+  const supabase = createClient();
+  const loaded = await loadBoq(supabase, boq_id);
+  if (!loaded.ok) return loaded;
+  const boq = loaded.boq;
+
+  if (boq.status !== "sr_approved") {
+    return {
+      ok: false,
+      error: "This BOQ isn't ready to send. It must be internally approved first.",
+    };
+  }
+
+  const { data, error } = await supabase
+    .from("boqs")
+    .update({
+      status: "client_review",
+      reviewed_by: userId,
+      dispatch_date: new Date().toISOString(),
+      client_name,
+      client_email,
+      validity_days: validity_days ?? boq.validity_days,
+    })
+    .eq("id", boq_id)
+    .eq("status", "sr_approved")
+    .select("id");
+
+  if (error) return { ok: false, error: friendly(error.message) };
+  if (!data || data.length === 0) {
+    return { ok: false, error: "You don't have permission to dispatch this BOQ." };
+  }
+
+  await recordApproval(supabase, {
+    boqId: boq_id,
+    action: "dispatched",
+    performedBy: userId,
+    performedByName: profile.full_name,
+    fromStatus: "sr_approved",
+    toStatus: "client_review",
+    notes: client_email ? `Sent to ${client_name ?? client_email}` : null,
+  });
+
+  await notifyBoqDispatched({
+    boqId: boq_id,
+    boqNumber: boq.boq_number,
+    title: boq.title,
+    projectName: await projectName(supabase, boq.project_id),
+    clientEmail: client_email,
+    clientName: client_name,
+    validityDays: validity_days ?? boq.validity_days,
+    message,
+  });
+
+  revalidatePath(`/boqs/${boq_id}`);
+  revalidatePath("/boqs");
+  return { ok: true, status: "client_review" };
 }

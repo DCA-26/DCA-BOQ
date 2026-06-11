@@ -2,26 +2,32 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import {
+  ChevronDown,
+  Plus,
+  RefreshCw,
+  Save,
+  Settings2,
+  Trash2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { formatINR } from "@/lib/format";
 import { lineItemAmounts } from "@/lib/calc";
 import {
   SECTION_TYPES,
   GST_PERCENTS,
   COMMON_UNITS,
+  BOQ_STATUS_LABELS,
   isAreaSection,
   type SectionType,
+  type BoqStatus,
 } from "@/lib/validations/boq";
 import type { Boq, BoqItem, BoqSection, MaterialLibraryItem } from "@/types/database";
 import {
@@ -34,6 +40,23 @@ import {
 import { LibraryImportDialog } from "@/components/boqs/library-import-dialog";
 
 const AUTOSAVE_MS = 30_000;
+
+// Borderless cell control — sits flush in the spreadsheet grid, lifts to a soft
+// focus ring while editing. twMerge lets these win over the base Input/Select.
+const CELL =
+  "h-9 w-full min-w-0 rounded-md border-0 bg-transparent px-2 shadow-none focus-visible:bg-background focus-visible:ring-1 focus-visible:ring-ring/40";
+
+type BadgeVariant = "default" | "secondary" | "success" | "muted" | "destructive";
+
+const STATUS_VARIANT: Record<BoqStatus, BadgeVariant> = {
+  draft: "muted",
+  pending_sr_review: "secondary",
+  revision_required: "destructive",
+  sr_approved: "default",
+  client_review: "default",
+  client_revision: "destructive",
+  client_approved: "success",
+};
 
 // Numeric fields are held as strings so partial typing ("12.") works; they're
 // parsed for the live preview and coerced server-side on save.
@@ -139,6 +162,16 @@ export function BoqEditor({
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false); // structural op in flight
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+
+  function toggle(set: Set<string>, id: string) {
+    const next = new Set(set);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  }
 
   // Refs so the autosave timer / beforeunload always read the latest values.
   const dirtyRef = useRef(dirty);
@@ -389,408 +422,59 @@ export function BoqEditor({
     return map;
   }, [items]);
 
+  const status = boq.status as BoqStatus;
+  const version = boq.revision_count + 1;
+
   const saveLabel =
     saveState === "saving"
       ? "Saving…"
-      : saveState === "saved" && !dirty
-        ? "All changes saved"
-        : saveState === "error"
-          ? "Save failed"
-          : dirty
-            ? "Unsaved changes"
-            : "All changes saved";
+      : saveState === "error"
+        ? "Save failed"
+        : dirty
+          ? "Unsaved changes"
+          : "All changes saved";
 
   return (
-    <div className="space-y-6 pb-28">
+    <div className="space-y-4 pb-8">
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
 
-      {/* ---- BOQ details ---- */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">BOQ details</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="boq_title">Title</Label>
-            <Input
-              id="boq_title"
-              value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                markDirty();
-              }}
-              disabled={!canEdit}
-              required
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="boq_desc">Description</Label>
-            <Textarea
-              id="boq_desc"
-              value={description}
-              onChange={(e) => {
-                setDescription(e.target.value);
-                markDirty();
-              }}
-              disabled={!canEdit}
-            />
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="boq_client_name">Client name</Label>
-              <Input
-                id="boq_client_name"
-                value={clientName}
-                onChange={(e) => {
-                  setClientName(e.target.value);
-                  markDirty();
-                }}
-                disabled={!canEdit}
-              />
+      {/* ---- Header: identity + save + live totals ---- */}
+      <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3 p-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="truncate text-lg font-semibold tracking-tight">
+                {title || "Untitled BOQ"}
+              </h2>
+              <Badge variant={STATUS_VARIANT[status]}>
+                {BOQ_STATUS_LABELS[status]}
+              </Badge>
+              <span className="text-xs font-medium text-muted-foreground">
+                v{version}
+              </span>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="boq_client_email">Client email</Label>
-              <Input
-                id="boq_client_email"
-                type="email"
-                value={clientEmail}
-                onChange={(e) => {
-                  setClientEmail(e.target.value);
-                  markDirty();
-                }}
-                disabled={!canEdit}
-              />
-            </div>
+            <p className="mt-0.5 font-mono text-xs text-muted-foreground">
+              {boq.boq_number ?? "—"}
+              <span className="font-sans">
+                {" · "}
+                {sections.length} section{sections.length === 1 ? "" : "s"} ·{" "}
+                {items.length} item{items.length === 1 ? "" : "s"}
+              </span>
+            </p>
           </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_180px]">
-            <div className="space-y-2">
-              <Label htmlFor="boq_terms">Terms &amp; conditions</Label>
-              <Textarea
-                id="boq_terms"
-                value={terms}
-                onChange={(e) => {
-                  setTerms(e.target.value);
-                  markDirty();
-                }}
-                disabled={!canEdit}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="boq_validity">Validity (days)</Label>
-              <Input
-                id="boq_validity"
-                type="number"
-                min="1"
-                step="1"
-                inputMode="numeric"
-                value={validityDays}
-                onChange={(e) => {
-                  setValidityDays(e.target.value);
-                  markDirty();
-                }}
-                disabled={!canEdit}
-              />
-            </div>
-          </div>
-        </CardContent>
-      </Card>
 
-      {/* ---- sections ---- */}
-      {sections.length === 0 ? (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            No sections yet.
-            {canEdit ? " Add a section to start building this BOQ." : ""}
-          </CardContent>
-        </Card>
-      ) : (
-        sections.map((sec) => {
-          const secItems = itemsBySection[sec.id] ?? [];
-          const area = isAreaSection(sec.section_type);
-          return (
-            <Card key={sec.id}>
-              <CardHeader>
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-[200px_1fr]">
-                    <div className="space-y-1.5">
-                      <Label htmlFor={`sectype_${sec.id}`}>Type</Label>
-                      <Select
-                        id={`sectype_${sec.id}`}
-                        value={sec.section_type}
-                        onChange={(e) =>
-                          patchSection(sec.id, {
-                            section_type: e.target.value as SectionType,
-                          })
-                        }
-                        disabled={!canEdit}
-                      >
-                        {SECTION_TYPES.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor={`secname_${sec.id}`}>Section name</Label>
-                      <Input
-                        id={`secname_${sec.id}`}
-                        value={sec.section_name}
-                        onChange={(e) =>
-                          patchSection(sec.id, { section_name: e.target.value })
-                        }
-                        disabled={!canEdit}
-                      />
-                    </div>
-                  </div>
-                  {canEdit && (
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      size="sm"
-                      onClick={() => removeSection(sec.id)}
-                      disabled={busy}
-                    >
-                      Remove section
-                    </Button>
-                  )}
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {secItems.length === 0 ? (
-                  <p className="rounded-md border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-                    No items in this section yet.
-                  </p>
-                ) : (
-                  <ul className="space-y-3">
-                    {secItems.map((it) => {
-                      const c = calc(it);
-                      return (
-                        <li
-                          key={it.id}
-                          className="rounded-md border p-3 sm:p-4"
-                        >
-                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                            <div className="space-y-1.5 sm:col-span-5">
-                              <Label htmlFor={`name_${it.id}`}>Item</Label>
-                              <Input
-                                id={`name_${it.id}`}
-                                value={it.item_name}
-                                onChange={(e) =>
-                                  patchItem(it.id, { item_name: e.target.value })
-                                }
-                                disabled={!canEdit}
-                              />
-                              {it.item_code && (
-                                <p className="font-mono text-xs text-muted-foreground">
-                                  {it.item_code}
-                                </p>
-                              )}
-                            </div>
-                            <div className="space-y-1.5 sm:col-span-2">
-                              <Label htmlFor={`unit_${it.id}`}>Unit</Label>
-                              <Input
-                                id={`unit_${it.id}`}
-                                value={it.unit}
-                                onChange={(e) =>
-                                  patchItem(it.id, { unit: e.target.value })
-                                }
-                                list="boq-units"
-                                disabled={!canEdit}
-                              />
-                            </div>
-
-                            {area ? (
-                              <>
-                                <div className="space-y-1.5 sm:col-span-2">
-                                  <Label htmlFor={`len_${it.id}`}>Length</Label>
-                                  <Input
-                                    id={`len_${it.id}`}
-                                    type="number"
-                                    min="0"
-                                    step="0.001"
-                                    inputMode="decimal"
-                                    value={it.length}
-                                    onChange={(e) =>
-                                      patchItem(it.id, { length: e.target.value })
-                                    }
-                                    disabled={!canEdit}
-                                  />
-                                </div>
-                                <div className="space-y-1.5 sm:col-span-2">
-                                  <Label htmlFor={`wid_${it.id}`}>Width</Label>
-                                  <Input
-                                    id={`wid_${it.id}`}
-                                    type="number"
-                                    min="0"
-                                    step="0.001"
-                                    inputMode="decimal"
-                                    value={it.width}
-                                    onChange={(e) =>
-                                      patchItem(it.id, { width: e.target.value })
-                                    }
-                                    disabled={!canEdit}
-                                  />
-                                </div>
-                              </>
-                            ) : (
-                              <div className="space-y-1.5 sm:col-span-2">
-                                <Label htmlFor={`qty_${it.id}`}>Qty</Label>
-                                <Input
-                                  id={`qty_${it.id}`}
-                                  type="number"
-                                  min="0"
-                                  step="0.001"
-                                  inputMode="decimal"
-                                  value={it.quantity}
-                                  onChange={(e) =>
-                                    patchItem(it.id, { quantity: e.target.value })
-                                  }
-                                  disabled={!canEdit}
-                                />
-                              </div>
-                            )}
-
-                            <div className="space-y-1.5 sm:col-span-2">
-                              <Label htmlFor={`rate_${it.id}`}>Rate (₹)</Label>
-                              <Input
-                                id={`rate_${it.id}`}
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                inputMode="decimal"
-                                value={it.architect_rate}
-                                onChange={(e) =>
-                                  patchItem(it.id, {
-                                    architect_rate: e.target.value,
-                                  })
-                                }
-                                disabled={!canEdit}
-                              />
-                            </div>
-                            <div className="space-y-1.5 sm:col-span-1">
-                              <Label htmlFor={`gst_${it.id}`}>GST %</Label>
-                              <Select
-                                id={`gst_${it.id}`}
-                                value={it.gst_percent}
-                                onChange={(e) =>
-                                  patchItem(it.id, {
-                                    gst_percent: Number(e.target.value),
-                                  })
-                                }
-                                disabled={!canEdit}
-                              >
-                                {GST_PERCENTS.map((g) => (
-                                  <option key={g} value={g}>
-                                    {g}
-                                  </option>
-                                ))}
-                              </Select>
-                            </div>
-                          </div>
-
-                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-                              {area && (
-                                <span>
-                                  Area:{" "}
-                                  {round2(
-                                    (Number(it.length) || 0) *
-                                      (Number(it.width) || 0),
-                                  )}
-                                </span>
-                              )}
-                              <span>Amount: {formatINR(c.amount, true)}</span>
-                              <span>GST: {formatINR(c.gst, true)}</span>
-                              <span className="font-medium text-foreground">
-                                Total: {formatINR(c.total, true)}
-                              </span>
-                            </div>
-                            {canEdit && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => removeItem(it.id)}
-                                disabled={busy}
-                              >
-                                Delete
-                              </Button>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  {canEdit ? (
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => addItem(sec.id)}
-                        disabled={busy}
-                      >
-                        Add item
-                      </Button>
-                      <LibraryImportDialog
-                        items={libraryItems}
-                        onImport={(lib) => importItem(sec.id, lib)}
-                        disabled={busy}
-                      />
-                    </div>
-                  ) : (
-                    <span />
-                  )}
-                  <div className="text-sm font-medium">
-                    Section total:{" "}
-                    {formatINR(totals.perSection[sec.id] ?? 0, true)}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })
-      )}
-
-      {canEdit && (
-        <Button type="button" variant="outline" onClick={addSection} disabled={busy}>
-          Add section
-        </Button>
-      )}
-
-      <datalist id="boq-units">
-        {COMMON_UNITS.map((u) => (
-          <option key={u} value={u} />
-        ))}
-      </datalist>
-
-      {/* ---- sticky totals / save bar ---- */}
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="text-sm">
-            <span className="text-muted-foreground">Grand total: </span>
-            <span className="text-base font-semibold">
-              {formatINR(totals.grand, true)}
-            </span>
-            <span className="ml-3 hidden text-xs text-muted-foreground sm:inline">
-              Subtotal {formatINR(totals.subtotal, true)} · GST{" "}
-              {formatINR(totals.gst, true)}
-            </span>
-          </div>
           <div className="flex items-center gap-3">
             <span
-              className={
+              className={cn(
+                "hidden text-xs sm:inline",
                 saveState === "error"
-                  ? "text-sm text-destructive"
-                  : "text-sm text-muted-foreground"
-              }
+                  ? "text-destructive"
+                  : "text-muted-foreground",
+              )}
             >
               {saveLabel}
             </span>
@@ -800,16 +484,584 @@ export function BoqEditor({
                 onClick={() => void save()}
                 disabled={saveState === "saving" || !dirty}
               >
-                {saveState === "saving" ? "Saving…" : "Save"}
+                <Save className="mr-1.5 h-4 w-4" />
+                {saveState === "saving" ? "Saving…" : "Save Changes"}
               </Button>
             ) : (
-              <Button type="button" variant="outline" onClick={() => router.refresh()}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => router.refresh()}
+              >
+                <RefreshCw className="mr-1.5 h-4 w-4" />
                 Refresh
               </Button>
             )}
           </div>
         </div>
+
+        {/* totals strip */}
+        <div className="grid grid-cols-1 divide-y border-t bg-muted/30 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <TotalCell label="Sub Total" value={formatINR(totals.subtotal, true)} />
+          <TotalCell label="Total GST" value={formatINR(totals.gst, true)} />
+          <TotalCell
+            label="Grand Total"
+            value={formatINR(totals.grand, true)}
+            accent
+          />
+        </div>
+      </div>
+
+      {/* ---- Collapsible BOQ details (title, client, terms…) ---- */}
+      <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
+        <button
+          type="button"
+          onClick={() => setDetailsOpen((o) => !o)}
+          className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm font-medium hover:bg-muted/40"
+        >
+          <Settings2 className="h-4 w-4 text-muted-foreground" />
+          BOQ details
+          <ChevronDown
+            className={cn(
+              "ml-auto h-4 w-4 text-muted-foreground transition-transform",
+              detailsOpen ? "" : "-rotate-90",
+            )}
+          />
+        </button>
+        {detailsOpen && (
+          <div className="space-y-3 border-t p-4">
+            <div className="space-y-2">
+              <Label htmlFor="boq_title">Title</Label>
+              <Input
+                id="boq_title"
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  markDirty();
+                }}
+                disabled={!canEdit}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="boq_desc">Description</Label>
+              <Textarea
+                id="boq_desc"
+                rows={2}
+                value={description}
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  markDirty();
+                }}
+                disabled={!canEdit}
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="boq_client_name">Client name</Label>
+                <Input
+                  id="boq_client_name"
+                  value={clientName}
+                  onChange={(e) => {
+                    setClientName(e.target.value);
+                    markDirty();
+                  }}
+                  disabled={!canEdit}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="boq_client_email">Client email</Label>
+                <Input
+                  id="boq_client_email"
+                  type="email"
+                  value={clientEmail}
+                  onChange={(e) => {
+                    setClientEmail(e.target.value);
+                    markDirty();
+                  }}
+                  disabled={!canEdit}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_180px]">
+              <div className="space-y-2">
+                <Label htmlFor="boq_terms">Terms &amp; conditions</Label>
+                <Textarea
+                  id="boq_terms"
+                  rows={2}
+                  value={terms}
+                  onChange={(e) => {
+                    setTerms(e.target.value);
+                    markDirty();
+                  }}
+                  disabled={!canEdit}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="boq_validity">Validity (days)</Label>
+                <Input
+                  id="boq_validity"
+                  type="number"
+                  min="1"
+                  step="1"
+                  inputMode="numeric"
+                  value={validityDays}
+                  onChange={(e) => {
+                    setValidityDays(e.target.value);
+                    markDirty();
+                  }}
+                  disabled={!canEdit}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ---- sections ---- */}
+      {sections.length === 0 ? (
+        <div className="rounded-xl border border-dashed bg-card py-12 text-center text-sm text-muted-foreground">
+          No sections yet.
+          {canEdit ? " Add a section below to start building this BOQ." : ""}
+        </div>
+      ) : (
+        sections.map((sec) => {
+          const secItems = itemsBySection[sec.id] ?? [];
+          const area = isAreaSection(sec.section_type);
+          const isCollapsed = collapsed.has(sec.id);
+          return (
+            <div
+              key={sec.id}
+              className="overflow-hidden rounded-xl border bg-card shadow-sm"
+            >
+              {/* dark section header */}
+              <div className="flex items-center gap-2 bg-slate-900 px-3 py-2.5 text-white dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setCollapsed((s) => toggle(s, sec.id))}
+                  className="rounded p-0.5 text-white/70 hover:bg-white/10 hover:text-white"
+                  aria-label={isCollapsed ? "Expand section" : "Collapse section"}
+                >
+                  <ChevronDown
+                    className={cn(
+                      "h-4 w-4 transition-transform",
+                      isCollapsed ? "-rotate-90" : "",
+                    )}
+                  />
+                </button>
+                <input
+                  value={sec.section_name}
+                  onChange={(e) =>
+                    patchSection(sec.id, { section_name: e.target.value })
+                  }
+                  disabled={!canEdit}
+                  placeholder="Section name"
+                  className="w-32 min-w-0 rounded border-0 bg-transparent px-1.5 py-1 text-sm font-semibold text-white placeholder:text-white/40 focus:bg-white/10 focus:outline-none disabled:opacity-100 sm:w-48"
+                />
+                {canEdit ? (
+                  <select
+                    value={sec.section_type}
+                    onChange={(e) =>
+                      patchSection(sec.id, {
+                        section_type: e.target.value as SectionType,
+                      })
+                    }
+                    className="rounded border-0 bg-white/10 px-1.5 py-1 text-xs text-white focus:outline-none focus:ring-1 focus:ring-white/40"
+                  >
+                    {SECTION_TYPES.map((t) => (
+                      <option key={t} value={t} className="text-foreground">
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="rounded bg-white/10 px-1.5 py-0.5 text-xs">
+                    {sec.section_type}
+                  </span>
+                )}
+                <span className="hidden text-xs text-white/50 sm:inline">
+                  ({secItems.length} item{secItems.length === 1 ? "" : "s"})
+                </span>
+                <div className="ml-auto flex items-center gap-2">
+                  <span className="text-sm font-semibold tabular-nums">
+                    {formatINR(totals.perSection[sec.id] ?? 0, true)}
+                  </span>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => removeSection(sec.id)}
+                      disabled={busy}
+                      className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-red-300 disabled:opacity-50"
+                      aria-label="Remove section"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {!isCollapsed && (
+                <>
+                  {/* spreadsheet */}
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-sm">
+                      <thead>
+                        <tr className="border-b bg-muted/40 text-left text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                          <th className="px-3 py-2 font-medium">Item name</th>
+                          <th className="px-2 py-2 font-medium">Description</th>
+                          <th className="px-2 py-2 font-medium">Unit</th>
+                          <th className="px-2 py-2 font-medium">
+                            {area ? "L × W" : "Qty"}
+                          </th>
+                          <th className="px-2 py-2 font-medium">Rate</th>
+                          <th className="px-2 py-2 font-medium">GST%</th>
+                          <th className="px-2 py-2 text-right font-medium">
+                            Amount
+                          </th>
+                          <th className="px-2 py-2 text-right font-medium">GST</th>
+                          <th className="px-3 py-2 text-right font-medium">
+                            Total
+                          </th>
+                          {canEdit && <th className="w-10 px-2 py-2" />}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {secItems.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={canEdit ? 10 : 9}
+                              className="px-3 py-8 text-center text-sm text-muted-foreground"
+                            >
+                              No items in this section yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          secItems.map((it) => {
+                            const c = calc(it);
+                            const isOpen = expanded.has(it.id);
+                            return (
+                              <ItemRow
+                                key={it.id}
+                                it={it}
+                                area={area}
+                                amount={c.amount}
+                                gst={c.gst}
+                                total={c.total}
+                                isOpen={isOpen}
+                                canEdit={canEdit}
+                                busy={busy}
+                                onToggle={() =>
+                                  setExpanded((s) => toggle(s, it.id))
+                                }
+                                onPatch={(patch) => patchItem(it.id, patch)}
+                                onRemove={() => removeItem(it.id)}
+                              />
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* section footer actions */}
+                  {canEdit && (
+                    <div className="flex flex-wrap items-center gap-2 border-t bg-muted/20 px-3 py-2.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => addItem(sec.id)}
+                        disabled={busy}
+                      >
+                        <Plus className="mr-1.5 h-4 w-4" />
+                        Add Item
+                      </Button>
+                      <LibraryImportDialog
+                        items={libraryItems}
+                        onImport={(lib) => importItem(sec.id, lib)}
+                        disabled={busy}
+                        label="From Library"
+                        triggerClassName="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary"
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })
+      )}
+
+      {canEdit && (
+        <button
+          type="button"
+          onClick={addSection}
+          disabled={busy}
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed py-3.5 text-sm font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary disabled:opacity-50"
+        >
+          <Plus className="h-4 w-4" />
+          Add Section
+        </button>
+      )}
+
+      <datalist id="boq-units">
+        {COMMON_UNITS.map((u) => (
+          <option key={u} value={u} />
+        ))}
+      </datalist>
+    </div>
+  );
+}
+
+function TotalCell({
+  label,
+  value,
+  accent,
+}: {
+  label: string;
+  value: string;
+  accent?: boolean;
+}) {
+  return (
+    <div className="px-4 py-2.5">
+      <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+        {label}
+      </div>
+      <div
+        className={cn(
+          "mt-0.5 tabular-nums",
+          accent
+            ? "text-lg font-bold text-primary"
+            : "text-base font-semibold text-foreground",
+        )}
+      >
+        {value}
       </div>
     </div>
+  );
+}
+
+function ItemRow({
+  it,
+  area,
+  amount,
+  gst,
+  total,
+  isOpen,
+  canEdit,
+  busy,
+  onToggle,
+  onPatch,
+  onRemove,
+}: {
+  it: EditItem;
+  area: boolean;
+  amount: number;
+  gst: number;
+  total: number;
+  isOpen: boolean;
+  canEdit: boolean;
+  busy: boolean;
+  onToggle: () => void;
+  onPatch: (patch: Partial<EditItem>) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <>
+      <tr className="group align-top hover:bg-muted/20">
+        {/* item name + expand toggle + code */}
+        <td className="px-2 py-1.5">
+          <div className="flex items-start gap-1">
+            <button
+              type="button"
+              onClick={onToggle}
+              className="mt-2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label={isOpen ? "Hide details" : "Show details"}
+            >
+              <ChevronDown
+                className={cn(
+                  "h-3.5 w-3.5 transition-transform",
+                  isOpen ? "" : "-rotate-90",
+                )}
+              />
+            </button>
+            <div className="min-w-0 flex-1">
+              <Input
+                value={it.item_name}
+                onChange={(e) => onPatch({ item_name: e.target.value })}
+                placeholder="Item name"
+                disabled={!canEdit}
+                className={cn(CELL, "min-w-[180px] font-medium")}
+              />
+              {it.item_code && (
+                <p className="px-2 font-mono text-[11px] text-muted-foreground">
+                  {it.item_code}
+                </p>
+              )}
+            </div>
+          </div>
+        </td>
+
+        {/* short description */}
+        <td className="px-1 py-1.5">
+          <Input
+            value={it.short_description}
+            onChange={(e) => onPatch({ short_description: e.target.value })}
+            placeholder="Description"
+            disabled={!canEdit}
+            className={cn(CELL, "min-w-[160px]")}
+          />
+        </td>
+
+        {/* unit */}
+        <td className="px-1 py-1.5">
+          <Input
+            value={it.unit}
+            onChange={(e) => onPatch({ unit: e.target.value })}
+            list="boq-units"
+            disabled={!canEdit}
+            className={cn(CELL, "w-[84px]")}
+          />
+        </td>
+
+        {/* qty OR length × width */}
+        <td className="px-1 py-1.5">
+          {area ? (
+            <div className="flex items-center gap-1">
+              <Input
+                type="number"
+                min="0"
+                step="0.001"
+                inputMode="decimal"
+                value={it.length}
+                onChange={(e) => onPatch({ length: e.target.value })}
+                placeholder="L"
+                disabled={!canEdit}
+                className={cn(CELL, "w-[56px] text-right")}
+              />
+              <span className="text-xs text-muted-foreground">×</span>
+              <Input
+                type="number"
+                min="0"
+                step="0.001"
+                inputMode="decimal"
+                value={it.width}
+                onChange={(e) => onPatch({ width: e.target.value })}
+                placeholder="W"
+                disabled={!canEdit}
+                className={cn(CELL, "w-[56px] text-right")}
+              />
+            </div>
+          ) : (
+            <Input
+              type="number"
+              min="0"
+              step="0.001"
+              inputMode="decimal"
+              value={it.quantity}
+              onChange={(e) => onPatch({ quantity: e.target.value })}
+              disabled={!canEdit}
+              className={cn(CELL, "w-[84px] text-right")}
+            />
+          )}
+        </td>
+
+        {/* rate */}
+        <td className="px-1 py-1.5">
+          <Input
+            type="number"
+            min="0"
+            step="0.01"
+            inputMode="decimal"
+            value={it.architect_rate}
+            onChange={(e) => onPatch({ architect_rate: e.target.value })}
+            disabled={!canEdit}
+            className={cn(CELL, "w-[100px] text-right")}
+          />
+        </td>
+
+        {/* gst % */}
+        <td className="px-1 py-1.5">
+          <Select
+            value={it.gst_percent}
+            onChange={(e) => onPatch({ gst_percent: Number(e.target.value) })}
+            disabled={!canEdit}
+            className={cn(CELL, "w-[68px]")}
+          >
+            {GST_PERCENTS.map((g) => (
+              <option key={g} value={g}>
+                {g}
+              </option>
+            ))}
+          </Select>
+        </td>
+
+        {/* computed */}
+        <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">
+          {formatINR(amount, true)}
+        </td>
+        <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums text-muted-foreground">
+          {formatINR(gst, true)}
+        </td>
+        <td className="whitespace-nowrap px-3 py-1.5 text-right font-semibold tabular-nums">
+          {formatINR(total, true)}
+        </td>
+
+        {canEdit && (
+          <td className="px-1 py-1.5 text-center">
+            <button
+              type="button"
+              onClick={onRemove}
+              disabled={busy}
+              className="rounded p-1 text-muted-foreground opacity-0 transition hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 disabled:opacity-50"
+              aria-label="Delete item"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </td>
+        )}
+      </tr>
+
+      {/* expandable detail row */}
+      {isOpen && (
+        <tr className="bg-muted/20">
+          <td colSpan={canEdit ? 10 : 9} className="px-4 py-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Detailed description</Label>
+                <Textarea
+                  rows={2}
+                  value={it.detailed_description}
+                  onChange={(e) =>
+                    onPatch({ detailed_description: e.target.value })
+                  }
+                  placeholder="Full specification (internal & client only)"
+                  disabled={!canEdit}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Remarks</Label>
+                <Textarea
+                  rows={2}
+                  value={it.remarks}
+                  onChange={(e) => onPatch({ remarks: e.target.value })}
+                  placeholder="Internal notes"
+                  disabled={!canEdit}
+                />
+              </div>
+            </div>
+            {area && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                Area:{" "}
+                {round2(
+                  (Number(it.length) || 0) * (Number(it.width) || 0),
+                )}{" "}
+                (length × width)
+              </p>
+            )}
+          </td>
+        </tr>
+      )}
+    </>
   );
 }

@@ -102,7 +102,7 @@ export function LibraryFormDialog(props: Props) {
         <Button onClick={() => setOpen(true)}>Add item</Button>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={setOpen} className="max-w-lg">
         <DialogHeader
           title={editing ? "Edit item" : "Add library item"}
           description={

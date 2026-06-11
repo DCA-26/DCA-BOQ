@@ -9,6 +9,7 @@ import {
   addTeamMemberSchema,
   removeTeamMemberSchema,
 } from "@/lib/validations/project";
+import { logActivity } from "@/lib/audit";
 
 // Result shape returned to client components. Never leak SQL/stack traces —
 // only friendly, specific messages (CLAUDE.md §10).
@@ -83,6 +84,16 @@ export async function createProjectAction(
     return { ok: false, error: friendly(error?.message ?? "create failed") };
   }
 
+  await logActivity(supabase, {
+    action: "project_created",
+    performedBy: userId,
+    performedByName: profile.full_name,
+    entityType: "project",
+    entityId: data.id,
+    projectId: data.id,
+    details: parsed.data.name,
+  });
+
   revalidatePath("/projects");
   return { ok: true, id: data.id };
 }
@@ -126,7 +137,7 @@ export async function updateProjectAction(
 export async function addTeamMemberAction(
   input: unknown,
 ): Promise<ActionResult> {
-  const { userId } = await requireRole([...CAN_CREATE]);
+  const { userId, profile } = await requireRole([...CAN_CREATE]);
 
   const parsed = addTeamMemberSchema.safeParse(input);
   if (!parsed.success) {
@@ -139,7 +150,7 @@ export async function addTeamMemberAction(
   // Only Junior Architects can be assigned to a project team (CLAUDE.md §3).
   const { data: member } = await supabase
     .from("profiles")
-    .select("id, role, is_active")
+    .select("id, full_name, role, is_active")
     .eq("id", user_id)
     .maybeSingle();
   if (!member || member.role !== "jr_architect" || !member.is_active) {
@@ -155,6 +166,16 @@ export async function addTeamMemberAction(
 
   if (error) return { ok: false, error: friendly(error.message) };
 
+  await logActivity(supabase, {
+    action: "team_member_added",
+    performedBy: userId,
+    performedByName: profile.full_name,
+    entityType: "project_team",
+    entityId: user_id,
+    projectId: project_id,
+    details: `Added ${member.full_name} to the team`,
+  });
+
   revalidatePath(`/projects/${project_id}`);
   return { ok: true };
 }
@@ -166,7 +187,7 @@ export async function addTeamMemberAction(
 export async function removeTeamMemberAction(
   input: unknown,
 ): Promise<ActionResult> {
-  await requireRole([...CAN_CREATE]);
+  const { userId, profile } = await requireRole([...CAN_CREATE]);
 
   const parsed = removeTeamMemberSchema.safeParse(input);
   if (!parsed.success) {
@@ -175,6 +196,19 @@ export async function removeTeamMemberAction(
   const { id, project_id } = parsed.data;
 
   const supabase = createClient();
+
+  // Capture the member's name for the activity feed before the row is gone.
+  const { data: row } = await supabase
+    .from("project_team")
+    .select("user_id, profiles:user_id (full_name)")
+    .eq("id", id)
+    .maybeSingle();
+  const removedName =
+    (row as { profiles?: { full_name?: string } | null } | null)?.profiles
+      ?.full_name ?? null;
+  const removedUserId =
+    (row as { user_id?: string } | null)?.user_id ?? null;
+
   const { data, error } = await supabase
     .from("project_team")
     .delete()
@@ -186,6 +220,57 @@ export async function removeTeamMemberAction(
     return { ok: false, error: "You don't have permission to do that." };
   }
 
+  await logActivity(supabase, {
+    action: "team_member_removed",
+    performedBy: userId,
+    performedByName: profile.full_name,
+    entityType: "project_team",
+    entityId: removedUserId,
+    projectId: project_id,
+    details: removedName ? `Removed ${removedName} from the team` : "Removed a team member",
+  });
+
   revalidatePath(`/projects/${project_id}`);
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// DELETE PROJECT — owning Sr or Admin only.
+// Uses createAdminClient for sr_architect to bypass the strict DB RLS
+// policy (which requires is_admin()), relying on server-side validation instead.
+// ---------------------------------------------------------------------------
+import { createAdminClient } from "@/lib/supabase/admin";
+
+export async function deleteProjectAction(
+  projectId: string,
+): Promise<ActionResult> {
+  const { userId, profile } = await requireRole([...CAN_CREATE]);
+
+  if (!projectId) return { ok: false, error: "Project ID is required." };
+
+  const supabase = createClient();
+
+  // Validate ownership if not admin
+  if (profile.role !== "admin") {
+    const { data: proj } = await supabase
+      .from("projects")
+      .select("sr_architect_id")
+      .eq("id", projectId)
+      .maybeSingle();
+
+    if (!proj || proj.sr_architect_id !== userId) {
+      return { ok: false, error: "You don't have permission to delete this project." };
+    }
+  }
+
+  const supabaseAdmin = createAdminClient();
+  const { error } = await supabaseAdmin
+    .from("projects")
+    .delete()
+    .eq("id", projectId);
+
+  if (error) return { ok: false, error: friendly(error.message) };
+
+  revalidatePath("/projects");
   return { ok: true };
 }

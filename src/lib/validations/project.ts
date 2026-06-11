@@ -5,32 +5,54 @@ import { z } from "zod";
 // (RLS owns_project). Sr assigns EXISTING Jr. Architects — never creates
 // accounts (CLAUDE.md §3, §5). project_status enum from migration 1.
 
+// project_status enum (CLAUDE.md §7 — 6 states). Ordered by lifecycle.
 export const PROJECT_STATUSES = [
+  "draft",
   "active",
   "on_hold",
   "completed",
+  "cancelled",
   "archived",
 ] as const;
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
 export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
+  draft: "Draft",
   active: "Active",
   on_hold: "On hold",
   completed: "Completed",
+  cancelled: "Cancelled",
   archived: "Archived",
 };
 
-// Suggestions only (free-text type allowed) — surfaced via <datalist>.
+// project_type enum (CLAUDE.md §7 — fixed 6-value list, no free text).
 export const PROJECT_TYPES = [
-  "Residential",
-  "Commercial",
-  "Industrial",
-  "Institutional",
-  "Mixed-use",
-  "Infrastructure",
-  "Interior Fit-out",
-  "Renovation",
+  "residential",
+  "commercial",
+  "industrial",
+  "institutional",
+  "mixed_use",
+  "other",
 ] as const;
+export type ProjectType = (typeof PROJECT_TYPES)[number];
+
+export const PROJECT_TYPE_LABELS: Record<ProjectType, string> = {
+  residential: "Residential",
+  commercial: "Commercial",
+  industrial: "Industrial",
+  institutional: "Institutional",
+  mixed_use: "Mixed-use",
+  other: "Other",
+};
+
+// Renders a stored project_type value as its display label (raw value as a safe
+// fallback). Accepts the loosely-typed string|null the DB query hands back.
+export function projectTypeLabel(
+  v: string | null | undefined,
+): string | null {
+  if (!v) return null;
+  return (PROJECT_TYPE_LABELS as Record<string, string>)[v] ?? v;
+}
 
 const statusSchema = z.enum(PROJECT_STATUSES, {
   errorMap: () => ({ message: "Select a valid status" }),
@@ -44,6 +66,18 @@ const optionalText = (max: number) =>
     .max(max, "Too long")
     .optional()
     .transform((v) => (v && v.length > 0 ? v : null));
+
+// Optional project_type: "" / omitted → null; otherwise must be one of the
+// six enum values (mirrors the DB project_type column).
+const optionalProjectType = z
+  .string()
+  .trim()
+  .optional()
+  .transform((v) => (v && v.length > 0 ? v : null))
+  .refine(
+    (v) => v === null || (PROJECT_TYPES as readonly string[]).includes(v),
+    "Select a valid project type",
+  );
 
 // Optional client email: "" / omitted → null; otherwise must look like an email.
 const optionalEmail = z
@@ -83,7 +117,7 @@ const projectBase = {
   name: z.string().trim().min(2, "Project name is required").max(200, "Too long"),
   description: optionalText(2000),
   location: optionalText(200),
-  type: optionalText(80),
+  type: optionalProjectType,
   status: statusSchema,
   client_email: optionalEmail,
   client_name: optionalText(120),

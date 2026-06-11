@@ -1,151 +1,105 @@
-# SRS — DCA Construction ERP
+# SRS — DCA Construction ERP (Final)
 
-**Software Requirements Specification** · Version 1.0
+**Software Requirements Specification** · Version 2.0
 
 ---
 
 ## 1. Introduction
 
 ### 1.1 Purpose
-This document specifies the functional and non-functional requirements for the DCA Construction ERP, a multi-tenant system for managing BOQs and tenders.
+Functional and non-functional requirements for the DCA Construction ERP.
 
-### 1.2 Definitions
-- **BOQ** — Bill of Quantities: a structured list of work items with quantities and rates.
-- **Section** — a logical grouping inside a BOQ (Civil, Electrical, etc.).
-- **Tender** — an invitation to contractors to bid on a finalized BOQ.
-- **L1** — the lowest total bid; the default award target.
-- **RLS** — Row-Level Security (Postgres/Supabase).
-- **LOI** — Letter of Intent issued to the awarded contractor.
-- **Amendment** — a single-item rate change agreed during negotiation.
-- **Version** — a frozen full snapshot of a BOQ at a submission gate.
-
-### 1.3 Stack
-Next.js 14, TypeScript, Tailwind + Shadcn/UI, Supabase (Auth/DB/RLS/Edge Functions/Storage), Zod.
+### 1.2 Stack
+Next.js 14, TypeScript, Tailwind + Shadcn/UI, Supabase, Zod.
 
 ---
 
-## 2. Overall description
+## 2. Functional requirements
 
-### 2.1 Roles
-`admin`, `sr_architect`, `jr_architect`, `client`, `contractor` (stored in `profiles.role`).
+### FR-1 First-run setup & auth
+- FR-1.1 First-run wizard creates organization_settings + admin profile.
+- FR-1.2 "Access Pending" screen when org exists but no profile for current user.
+- FR-1.3 Google OAuth for clients; email/password for internal + contractors.
+- FR-1.4 Route each role to its dashboard; deny deactivated users.
 
-### 2.2 User management levels
-- **System level (Admin):** create/deactivate all accounts.
-- **Project level (Sr. Architect):** assign existing Jr. Architects to owned projects.
+### FR-2 User management
+- FR-2.1 Admin creates/deactivates users of any role (system level).
+- FR-2.2 Sr. Architect assigns existing Jr. Architects to own projects (project level).
+- FR-2.3 Prevent duplicate emails, prevent assigning clients/contractors to teams.
 
-### 2.3 Assumptions and dependencies
-- Email delivery via a transactional provider through a Supabase Edge Function.
-- Clients authenticate with Google OAuth; internal users and contractors use email/password.
-- PDF and Excel generation run server-side.
-
----
-
-## 3. Functional requirements
-
-> IDs are referenced by the test plan.
-
-### FR-1 Authentication & routing
-- FR-1.1 The system shall authenticate users and route each role to its dashboard.
-- FR-1.2 The system shall restrict clients to Google OAuth.
-- FR-1.3 The system shall deny deactivated accounts with a clear message.
-- FR-1.4 The system shall enforce route access by role and project membership server-side.
-
-### FR-2 User management (Admin)
-- FR-2.1 Admin shall create users of any role with name, email, role, company, phone.
-- FR-2.2 Admin shall deactivate/reactivate users via `is_active`.
-- FR-2.3 The system shall prevent duplicate-email accounts.
-
-### FR-3 Project management
-- FR-3.1 Admin/Sr. Architect shall create projects with auto `project_code`.
-- FR-3.2 Sr. Architect shall assign existing Jr. Architects via `project_team`.
-- FR-3.3 The system shall prevent assigning clients/contractors as team members.
-- FR-3.4 The system shall block removing a team member who owns draft BOQs until reassigned.
-- FR-3.5 The system shall block archiving a project with open tenders.
+### FR-3 Projects
+- FR-3.1 Admin/Sr. create projects with auto code, 6 types, 6 statuses.
+- FR-3.2 Sr. auto-added to project_team on creation.
+- FR-3.3 Status changes logged to activity_log.
+- FR-3.4 Block archiving with open tenders.
 
 ### FR-4 Material library
-- FR-4.1 Admin/Sr. Architect shall create/edit library items with valid GST values.
-- FR-4.2 Library rate changes shall not affect existing BOQ items.
-- FR-4.3 The system shall soft-delete library items referenced by BOQs.
-- FR-4.4 Jr. Architect, Client, Contractor shall not modify the library.
+- FR-4.1 Admin/Sr. create/edit items; 8 categories; GST 0/5/9/12/18/28.
+- FR-4.2 Library independence after BOQ import.
+- FR-4.3 Soft-delete referenced items.
 
 ### FR-5 BOQ creation & editing
-- FR-5.1 Jr. Architect shall create a BOQ on an assigned, non-archived project.
-- FR-5.2 The system shall require at least one section, each with at least one item, before submit.
-- FR-5.3 The editor shall support manual item entry and multi-select library import.
-- FR-5.3a Each section shall have a `section_type` (Civil/Electrical/Plumbing/Interior/HVAC/Fire Safety/Finishing/Landscaping/Other) that determines the calculation path.
-- FR-5.3b Each item shall carry a default `short_description` and an optional `detailed_description` (dimensions, colour, size, finish, grade).
-- FR-5.4 The system shall compute amount, GST, section total, grand total per the formula set.
-- FR-5.5 The editor shall autosave drafts every 30 seconds without data loss on failure.
-- FR-5.6 Jr. Architect shall always see `architect_rate`.
+- FR-5.1 Create BOQ with boq_type (9) and boq_mode (3); auto number.
+- FR-5.2 Sections with section_type (9) determining calc path.
+- FR-5.3 Items with short_description + detailed_description.
+- FR-5.4 Manual entry + library import (multi-select, category pills).
+- FR-5.5 Calc engine: standard (qty×rate), interior (L×W×rate), GST, totals.
+- FR-5.6 Autosave 30s, drag reorder, inline editing.
+- FR-5.7 At least 1 section with 1 item before submit.
 
-### FR-6 BOQ review & approval
-- FR-6.1 Sr. Architect shall review BOQs in `internal_review` on owned projects.
-- FR-6.2 Sr. Architect rate/qty edits shall write to `boq_audit_log` and notify Jr. Architect.
-- FR-6.3 Sr. Architect rejection shall require a comment, return to `draft`, and bump `revision_count`.
-- FR-6.4 Sr. Architect approval shall require a client email and set `client_dispatched`.
+### FR-6 BOQ workflow (7 states)
+- FR-6.1 draft → pending_sr_review → sr_approved → client_review → client_approved.
+- FR-6.2 revision_required (Sr rejects) and client_revision (client requests changes).
+- FR-6.3 sr_approved is explicit intermediate before dispatch.
+- FR-6.4 Every transition creates approval_history record.
+- FR-6.5 Version snapshot on submit, resubmit, client_approved.
+- FR-6.6 Sr. edits proceed forward (audit log + Jr. notification, no loop back).
 
-### FR-7 Versioning & audit
-- FR-7.1 The system shall write a frozen snapshot to `boq_versions` on every entry into `internal_review` and on `finalized`.
-- FR-7.2 Previous versions shall be read-only.
-- FR-7.3 The system shall provide a version history viewer with side-by-side diff.
+### FR-7 Client approval
+- FR-7.1 Client (email-matched, Google Auth) views dispatched BOQ read-only.
+- FR-7.2 Approve → client_approved (immutable, tender unlocks).
+- FR-7.3 Revision → overall note + per-item remarks → client_revision.
 
-### FR-8 Client approval
-- FR-8.1 Client (email-matched) shall view a dispatched BOQ read-only with all financials.
-- FR-8.2 Client shall approve (→ `finalized`, immutable) or request revision.
-- FR-8.3 Revision requests shall capture a required overall note and optional per-item remarks.
-- FR-8.4 The system shall route revision back to the Sr. Architect for resolution and re-dispatch.
+### FR-8 BOQ aggregator
+- FR-8.1 Multi-select any-status BOQs, live combined totals.
+- FR-8.2 Save named snapshots; export PDF (A4) + Excel.
+- FR-8.3 Handle deleted BOQs gracefully.
 
-### FR-9 BOQ aggregator
-- FR-9.1 Sr./Jr. Architect shall multi-select any-status BOQs in a project and see live combined totals.
-- FR-9.2 The system shall save named aggregation snapshots.
-- FR-9.3 The system shall export aggregations to branded PDF (A4) and Excel (summary + detail).
-- FR-9.4 The system shall handle deleted BOQs in saved aggregations gracefully.
+### FR-9 Tender management
+- FR-9.1 Create on client_approved BOQ only; auto number.
+- FR-9.2 Invite contractors, publish, 24h reminder.
+- FR-9.3 Block unpublish after bid submitted.
 
-### FR-10 Tender management
-- FR-10.1 Sr./Jr. Architect shall create a tender only on a finalized BOQ.
-- FR-10.2 The system shall require a future submission deadline.
-- FR-10.3 The system shall invite contractors and email each on publish.
-- FR-10.4 The system shall send a 24h reminder to non-bidders.
-- FR-10.5 The system shall block unpublishing after any bid is submitted.
+### FR-10 Contractor bidding
+- FR-10.1 See item/unit/qty/short_description only (no rates/totals).
+- FR-10.2 Enter rates, save draft, submit final (locked).
+- FR-10.3 Block after deadline; prevent viewing other bids.
 
-### FR-11 Contractor bidding
-- FR-11.1 Contractor shall view only item name, unit, quantity for invited tenders.
-- FR-11.2 Contractor shall enter rates, see live amounts, save drafts, and submit a final locked bid.
-- FR-11.3 The system shall block bids after the deadline.
-- FR-11.4 The system shall prevent any contractor from seeing others' bids or architect rates.
+### FR-11 Negotiation
+- FR-11.1 Post-submit, pre-deadline: propose item rates + justification.
+- FR-11.2 Sr. accept (update + recalc) or decline (counter-note).
+- FR-11.3 Amendments stored, not versions.
 
-### FR-12 Negotiation
-- FR-12.1 After submitting and before the deadline, a contractor shall request item rate changes with justification.
-- FR-12.2 Sr. Architect shall accept (update item, recalc that bid) or decline (counter-note) per item.
-- FR-12.3 Amendments shall write to `boq_amendments` and not create a new BOQ version.
-- FR-12.4 The system shall block amendments after the deadline.
+### FR-12 Comparison matrix & award
+- FR-12.1 Sr./Admin only: matrix with deviation colors + L1.
+- FR-12.2 Export A3 PDF + Excel.
+- FR-12.3 Atomic award: status + LOI PDF + emails. Tie = manual.
 
-### FR-13 Comparison matrix & award
-- FR-13.1 Sr. Architect/Admin only shall view the matrix with deviation colors and L1 highlight.
-- FR-13.2 The system shall export the matrix to A3 PDF and Excel.
-- FR-13.3 Award to L1 shall be atomic: set `awarded`, freeze bids, generate LOI PDF, email L1 and others.
-- FR-13.4 The system shall require manual selection on a tie.
+### FR-13 Activity log & notifications
+- FR-13.1 Activity log: Admin only, records project/team/BOQ/tender events.
+- FR-13.2 In-app notifications with unread badge, deep links, mark all read.
+- FR-13.3 Email triggers (6 + award); retry 3× on failure.
 
-### FR-14 Notifications
-- FR-14.1 The system shall show in-app notifications with unread counts and deep links.
-- FR-14.2 The system shall send the six defined email triggers plus award emails.
-- FR-14.3 The system shall retry failed emails 3× and alert Admin on final failure.
+### FR-14 Settings
+- FR-14.1 Admin manages org name, currency, contact details.
 
 ---
 
-## 4. Non-functional requirements
+## 3. Non-functional requirements
 
-- NFR-1 (Security) RLS enabled on every table; financial fields masked via DB views; all mutations re-check role server-side.
-- NFR-2 (Performance) Editor recalculation is instant; matrix renders 100+ items across 5+ contractors smoothly.
-- NFR-3 (Reliability) Autosave is lossless on failure; award is transactional with full rollback.
-- NFR-4 (Usability) Mobile-first; `₹ XX,XX,XXX` and `DD MMM YYYY` formats.
-- NFR-5 (Auditability) Every rate change, approval, and award is logged with actor + timestamp.
-- NFR-6 (Maintainability) Shared Zod schemas; generated columns as financial truth; migrations carry their own RLS.
-
----
-
-## 5. Data integrity rules
-
-- Generated columns (`amount`, `gst_amount`, `total_with_gst`, `quoted_amount`) are computed in the database only.
-- Money stored as numeric(14,2) or integer paise; never float.
-- Soft delete preserves referenced records for audit.
+- NFR-1 (Security) RLS every table; masking views; server-side permission re-checks.
+- NFR-2 (Performance) Editor recalc instant; matrix renders 100+ items × 5+ contractors.
+- NFR-3 (Reliability) Autosave lossless; award transactional with rollback.
+- NFR-4 (Usability) Mobile-first; Indian currency/date formats.
+- NFR-5 (Auditability) Every rate change, approval, and award logged.
+- NFR-6 (Maintainability) Zod schemas; generated columns; migrations carry RLS.

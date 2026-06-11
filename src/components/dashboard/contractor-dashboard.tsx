@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Megaphone, Send, Trophy } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { formatDate } from "@/lib/format";
 import {
@@ -71,10 +72,29 @@ export async function ContractorDashboard({ userId }: { userId: string }) {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-3 gap-3">
-        <StatCard label="Open to bid" value={openCount} />
-        <StatCard label="Bids submitted" value={submittedCount} />
-        <StatCard label="Awarded to you" value={wonCount} />
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:gap-4">
+        <StatCard
+          label="Open to bid"
+          value={openCount}
+          hint={openCount > 0 ? "Deadlines approaching" : "No open invitations"}
+          icon={Megaphone}
+          tone={openCount > 0 ? "warning" : "neutral"}
+          emphasizeValue={openCount > 0}
+        />
+        <StatCard
+          label="Bids submitted"
+          value={submittedCount}
+          hint="Locked until evaluation"
+          icon={Send}
+          tone="info"
+        />
+        <StatCard
+          label="Awarded to you"
+          value={wonCount}
+          hint={wonCount > 0 ? "Congratulations!" : "Results appear here"}
+          icon={Trophy}
+          tone="success"
+        />
       </div>
 
       <Card>

@@ -4,7 +4,11 @@ import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import {
   BOQ_STATUS_LABELS,
+  BOQ_TYPE_LABELS,
+  BOQ_MODE_LABELS,
   type BoqStatus,
+  type BoqType,
+  type BoqMode,
 } from "@/lib/validations/boq";
 import type {
   Boq,
@@ -21,15 +25,22 @@ import {
   BoqVersionHistory,
   type VersionView,
 } from "@/components/boqs/boq-version-history";
+import {
+  ApprovalTimeline,
+  type ApprovalEntry,
+} from "@/components/boqs/approval-timeline";
+import type { ApprovalHistory } from "@/types/database";
 
 type BadgeVariant = "default" | "secondary" | "success" | "muted" | "destructive";
 
 const STATUS_VARIANT: Record<BoqStatus, BadgeVariant> = {
   draft: "muted",
-  internal_review: "secondary",
-  client_dispatched: "default",
+  pending_sr_review: "secondary",
   revision_required: "destructive",
-  finalized: "success",
+  sr_approved: "default",
+  client_review: "default",
+  client_revision: "destructive",
+  client_approved: "success",
 };
 
 export default async function BoqEditorPage({
@@ -54,7 +65,7 @@ export default async function BoqEditorPage({
 
   // RLS scopes visibility — no row means no access (or it doesn't exist). For a
   // client this also means the BOQ isn't in a status they're allowed to see
-  // (only client_dispatched / revision_required / finalized).
+  // (only client_review / client_revision / client_approved).
   if (!boqData) notFound();
 
   const boq = boqData as Boq & {
@@ -118,8 +129,12 @@ export default async function BoqEditorPage({
     );
   }
 
-  // Step 6 editor operates on drafts only; other statuses render read-only.
-  const canEdit = status === "draft";
+  // Editable while drafting or while a revision is in the author's hands; every
+  // other status is read-only (CLAUDE.md §9 state machine).
+  const canEdit =
+    status === "draft" ||
+    status === "revision_required" ||
+    status === "client_revision";
 
   const [{ data: sectionData }, { data: itemData }] = await Promise.all([
     supabase
@@ -145,10 +160,10 @@ export default async function BoqEditorPage({
     libraryItems = (lib as MaterialLibraryItem[] | null) ?? [];
   }
 
-  // Latest internal note — surfaced on a returned draft so the author sees why
-  // it came back. revision_count > 0 means it has been through a cycle.
+  // Latest internal note — surfaced while the BOQ is in revision_required so the
+  // author sees the Sr's reason before resubmitting.
   let latestNote: string | null = null;
-  if (status === "draft" && boq.revision_count > 0) {
+  if (status === "revision_required") {
     const { data: noteRow } = await supabase
       .from("boq_revision_notes")
       .select("note_text")
@@ -218,21 +233,45 @@ export default async function BoqEditorPage({
     snapshot: v.snapshot,
   }));
 
-  return (
-    <div className="space-y-6">
-      <div>
-        <Link
-          href="/boqs"
-          className="text-sm text-muted-foreground hover:text-foreground"
-        >
-          ← Back to BOQs
-        </Link>
-      </div>
+  // Approval-panel timeline (Change 8): every status transition, newest first.
+  // RLS on approval_history mirrors BOQ access, so contractors never reach here.
+  const { data: approvalRows } = await supabase
+    .from("approval_history")
+    .select(
+      "id, action, performed_by_name, notes, version_number, created_at",
+    )
+    .eq("boq_id", boq.id)
+    .order("created_at", { ascending: false });
 
-      <div className="flex flex-wrap items-start justify-between gap-3">
+  const approvalEntries: ApprovalEntry[] = (
+    (approvalRows as
+      | Pick<
+          ApprovalHistory,
+          "id" | "action" | "performed_by_name" | "notes" | "version_number" | "created_at"
+        >[]
+      | null) ?? []
+  ).map((r) => ({
+    id: r.id,
+    action: r.action,
+    performedByName: r.performed_by_name,
+    notes: r.notes,
+    versionNumber: r.version_number,
+    createdAt: r.created_at,
+  }));
+
+  return (
+    <div className="space-y-4">
+      <Link
+        href="/boqs"
+        className="text-sm text-muted-foreground hover:text-foreground"
+      >
+        ← Back to BOQs
+      </Link>
+
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold tracking-tight">{boq.title}</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-bold tracking-tight">{boq.title}</h1>
             <Badge variant={STATUS_VARIANT[status]}>
               {BOQ_STATUS_LABELS[status]}
             </Badge>
@@ -240,40 +279,54 @@ export default async function BoqEditorPage({
           <p className="text-sm text-muted-foreground">
             <span className="font-mono">{boq.boq_number ?? "—"}</span>
             {boq.project?.name ? ` · ${boq.project.name}` : ""}
+            {boq.boq_type
+              ? ` · ${BOQ_TYPE_LABELS[boq.boq_type as BoqType]}`
+              : ""}
+            {boq.boq_mode
+              ? ` · ${BOQ_MODE_LABELS[boq.boq_mode as BoqMode]}`
+              : ""}
           </p>
         </div>
       </div>
 
       {!canEdit && (
-        <div className="rounded-md border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+        <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
           This BOQ is {BOQ_STATUS_LABELS[status].toLowerCase()} and is read-only.
         </div>
       )}
 
-      <BoqWorkflow
-        boq={{
-          id: boq.id,
-          status,
-          client_name: boq.client_name,
-          client_email: boq.client_email,
-          validity_days: boq.validity_days,
-          revision_count: boq.revision_count,
-          dispatch_date: boq.dispatch_date,
-          client_revision_note: boq.client_revision_note,
-        }}
-        role={profile.role}
-        latestNote={latestNote}
-      />
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start">
+        <BoqEditor
+          boq={boq}
+          initialSections={(sectionData as BoqSection[] | null) ?? []}
+          initialItems={(itemData as BoqItem[] | null) ?? []}
+          libraryItems={libraryItems}
+          canEdit={canEdit}
+        />
 
-      <BoqEditor
-        boq={boq}
-        initialSections={(sectionData as BoqSection[] | null) ?? []}
-        initialItems={(itemData as BoqItem[] | null) ?? []}
-        libraryItems={libraryItems}
-        canEdit={canEdit}
-      />
+        <div className="space-y-4 xl:sticky xl:top-4">
+          <BoqWorkflow
+            boq={{
+              id: boq.id,
+              status,
+              client_name: boq.client_name,
+              client_email: boq.client_email,
+              validity_days: boq.validity_days,
+              revision_count: boq.revision_count,
+              dispatch_date: boq.dispatch_date,
+              client_revision_note: boq.client_revision_note,
+            }}
+            role={profile.role}
+            latestNote={latestNote}
+          />
 
-      {versions.length > 0 && <BoqVersionHistory versions={versions} />}
+          {approvalEntries.length > 0 && (
+            <ApprovalTimeline entries={approvalEntries} />
+          )}
+
+          {versions.length > 0 && <BoqVersionHistory versions={versions} />}
+        </div>
+      </div>
     </div>
   );
 }

@@ -90,7 +90,7 @@ export function UserFormDialog(props: Props) {
         <Button onClick={() => setOpen(true)}>Add user</Button>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={setOpen} className="max-w-lg">
         <DialogHeader
           title={editing ? "Edit user" : "Add user"}
           description={

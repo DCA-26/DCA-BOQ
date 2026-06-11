@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FileClock, CheckCircle2, MessageSquareWarning } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { formatDate, formatINR } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
@@ -15,13 +16,14 @@ import { StatCard, EmptyHint } from "./ui";
 // =============================================================================
 // Client dashboard (CLAUDE.md §9): a clean portal — the BOQs shared with them,
 // grouped by what (if anything) needs their attention. No internal chrome. RLS
-// scopes BOQs to client_email match on dispatched/revision/finalized only.
+// scopes BOQs to client_email match on client_review/client_revision/
+// client_approved only.
 // =============================================================================
 
 type ClientBoqStatus =
-  | "client_dispatched"
-  | "revision_required"
-  | "finalized";
+  | "client_review"
+  | "client_revision"
+  | "client_approved";
 
 type BoqRow = {
   id: string;
@@ -37,9 +39,9 @@ const STATUS_META: Record<
   ClientBoqStatus,
   { label: string; variant: "default" | "secondary" | "success" | "muted" | "destructive" }
 > = {
-  client_dispatched: { label: "Awaiting your review", variant: "default" },
-  revision_required: { label: "Changes requested", variant: "secondary" },
-  finalized: { label: "Approved", variant: "success" },
+  client_review: { label: "Awaiting your review", variant: "default" },
+  client_revision: { label: "Changes requested", variant: "secondary" },
+  client_approved: { label: "Approved", variant: "success" },
 };
 
 function BoqList({ rows }: { rows: BoqRow[] }) {
@@ -47,7 +49,7 @@ function BoqList({ rows }: { rows: BoqRow[] }) {
     <ul className="space-y-2">
       {rows.map((b) => {
         const meta = STATUS_META[b.status];
-        const needsAction = b.status === "client_dispatched";
+        const needsAction = b.status === "client_review";
         return (
           <li key={b.id}>
             <Link
@@ -91,20 +93,35 @@ export async function ClientDashboard() {
     .order("dispatch_date", { ascending: false });
 
   const boqs = (boqRows as unknown as BoqRow[] | null) ?? [];
-  const awaiting = boqs.filter((b) => b.status === "client_dispatched");
-  const others = boqs.filter((b) => b.status !== "client_dispatched");
+  const awaiting = boqs.filter((b) => b.status === "client_review");
+  const others = boqs.filter((b) => b.status !== "client_review");
+  const approved = boqs.filter((b) => b.status === "client_approved");
+  const approvedValue = approved.reduce((s, b) => s + (b.grand_total ?? 0), 0);
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-3 gap-3">
-        <StatCard label="Awaiting your review" value={awaiting.length} />
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:gap-4">
+        <StatCard
+          label="Awaiting your review"
+          value={awaiting.length}
+          hint={awaiting.length > 0 ? "Action needed from you" : "All caught up"}
+          icon={FileClock}
+          tone={awaiting.length > 0 ? "warning" : "success"}
+          emphasizeValue={awaiting.length > 0}
+        />
         <StatCard
           label="Approved"
-          value={boqs.filter((b) => b.status === "finalized").length}
+          value={approved.length}
+          hint={formatINR(approvedValue)}
+          icon={CheckCircle2}
+          tone="success"
         />
         <StatCard
           label="Changes requested"
-          value={boqs.filter((b) => b.status === "revision_required").length}
+          value={boqs.filter((b) => b.status === "client_revision").length}
+          hint="Being revised by the architects"
+          icon={MessageSquareWarning}
+          tone="info"
         />
       </div>
 

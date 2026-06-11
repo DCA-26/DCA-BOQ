@@ -17,8 +17,8 @@ import { Dialog, DialogHeader } from "@/components/ui/dialog";
 
 // =============================================================================
 // Version history viewer (Step 16). Read-only. Internal staff see every frozen
-// boq_versions snapshot (written by the trigger on entry into internal_review /
-// finalized). Previous versions are immutable; this just renders the JSONB.
+// boq_versions snapshot (written by the trigger on entry into pending_sr_review /
+// client_approved). Previous versions are immutable; this just renders the JSONB.
 // =============================================================================
 
 export type VersionView = {
@@ -43,26 +43,28 @@ export function BoqVersionHistory({ versions }: { versions: VersionView[] }) {
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-lg">Version history</CardTitle>
+      <CardHeader className="p-4">
+        <CardTitle className="text-base">Version history</CardTitle>
         <CardDescription>
           Frozen snapshots taken when this BOQ was submitted for review or
-          finalized. Read-only.
+          approved by the client. Read-only.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="p-4 pt-0">
         <ul className="divide-y">
           {versions.map((v) => (
             <li
               key={v.versionNumber}
-              className="flex flex-wrap items-center justify-between gap-2 py-3"
+              className="flex flex-wrap items-center justify-between gap-2 py-2.5"
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-medium">v{v.versionNumber}</span>
                   <Badge
                     variant={
-                      v.statusAtSnapshot === "finalized" ? "success" : "secondary"
+                      v.statusAtSnapshot === "client_approved"
+                        ? "success"
+                        : "secondary"
                     }
                   >
                     {statusLabel(v.statusAtSnapshot)}
@@ -86,7 +88,11 @@ export function BoqVersionHistory({ versions }: { versions: VersionView[] }) {
         </ul>
       </CardContent>
 
-      <Dialog open={open != null} onOpenChange={(o) => !o && setOpen(null)}>
+      <Dialog
+        open={open != null}
+        onOpenChange={(o) => !o && setOpen(null)}
+        className="max-w-lg"
+      >
         {open && <VersionDetail version={open} />}
       </Dialog>
     </Card>

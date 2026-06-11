@@ -77,3 +77,74 @@ export const setLibraryItemActiveSchema = z.object({
   is_active: z.boolean(),
 });
 export type SetLibraryItemActiveInput = z.infer<typeof setLibraryItemActiveSchema>;
+
+// ---------------------------------------------------------------------------
+// EXCEL / CSV IMPORT
+// Same shape as a single create, but tolerant of how spreadsheets carry values:
+// category may be any case ("civil" → "Civil"); rate/GST may arrive as text with
+// ₹, commas or a trailing % ("28%", "1,250"). Everything still funnels through
+// the SAME validators as the manual form, so an imported row can never bypass a
+// rule the form enforces. The server re-runs this per row (defence-in-depth).
+// ---------------------------------------------------------------------------
+const CATEGORY_BY_LOWER = new Map(
+  LIBRARY_CATEGORIES.map((c) => [c.toLowerCase(), c as string]),
+);
+
+// Strip currency/percent/grouping noise so z.coerce.number can read the value.
+const stripNumeric = (v: unknown) =>
+  typeof v === "string" ? v.replace(/[₹%,\s]/g, "") : v;
+
+const importCategory = z.preprocess(
+  (v) =>
+    typeof v === "string"
+      ? (CATEGORY_BY_LOWER.get(v.trim().toLowerCase()) ?? v.trim())
+      : v,
+  categorySchema,
+);
+
+export const importLibraryItemSchema = z.object({
+  ...baseFields,
+  category: importCategory,
+  standard_rate: z.preprocess(stripNumeric, rateSchema),
+  gst_percent: z.preprocess(stripNumeric, gstSchema),
+});
+export type ImportLibraryItemInput = z.infer<typeof importLibraryItemSchema>;
+
+// Field keys the importer maps spreadsheet columns onto, plus accepted header
+// aliases (normalised: lower-cased, non-alphanumerics removed). Shared so the
+// client parser and any docs stay in lockstep with the schema.
+export const IMPORT_FIELDS = [
+  "item_name",
+  "category",
+  "sub_category",
+  "unit",
+  "standard_rate",
+  "gst_percent",
+  "description",
+] as const;
+export type ImportField = (typeof IMPORT_FIELDS)[number];
+
+export const IMPORT_HEADER_ALIASES: Record<string, ImportField> = {
+  itemname: "item_name",
+  item: "item_name",
+  name: "item_name",
+  category: "category",
+  cat: "category",
+  subcategory: "sub_category",
+  subcat: "sub_category",
+  unit: "unit",
+  uom: "unit",
+  standardrate: "standard_rate",
+  rate: "standard_rate",
+  defaultrate: "standard_rate",
+  price: "standard_rate",
+  gstpercent: "gst_percent",
+  gstpercentage: "gst_percent",
+  gst: "gst_percent",
+  tax: "gst_percent",
+  description: "description",
+  desc: "description",
+  notes: "description",
+};
+
+export const MAX_IMPORT_ROWS = 2000;

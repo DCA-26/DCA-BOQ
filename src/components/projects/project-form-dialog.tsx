@@ -13,6 +13,7 @@ import {
   PROJECT_STATUSES,
   PROJECT_STATUS_LABELS,
   PROJECT_TYPES,
+  PROJECT_TYPE_LABELS,
   type ProjectStatus,
 } from "@/lib/validations/project";
 import {
@@ -133,7 +134,7 @@ export function ProjectFormDialog(props: Props) {
         <Button onClick={() => setOpen(true)}>New project</Button>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={setOpen} className="max-w-lg">
         <DialogHeader
           title={editing ? "Edit project" : "New project"}
           description={
@@ -149,108 +150,98 @@ export function ProjectFormDialog(props: Props) {
           </Alert>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {editing && project?.project_code && (
-            <div className="space-y-2">
-              <Label htmlFor="project_code">Project code</Label>
-              <Input id="project_code" value={project.project_code} disabled />
-            </div>
-          )}
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
+            {editing && project?.project_code && (
+              <div className="space-y-1.5">
+                <Label htmlFor="project_code">Project code</Label>
+                <Input id="project_code" value={project.project_code} disabled />
+              </div>
+            )}
 
-          <div className="space-y-2">
-            <Label htmlFor="name">Project name</Label>
-            <Input
-              id="name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={submitting}
-              required
-            />
-          </div>
-
-          {canChooseOwner && (
-            <div className="space-y-2">
-              <Label htmlFor="owner">Owner (Senior Architect)</Label>
-              <Select
-                id="owner"
-                value={ownerId}
-                onChange={(e) => setOwnerId(e.target.value)}
+            <div className="space-y-1.5">
+              <Label htmlFor="name">Project name</Label>
+              <Input
+                id="name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
                 disabled={submitting}
                 required
-              >
-                <option value="" disabled>
-                  Select an owner…
-                </option>
-                {srArchitects.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.full_name}
-                  </option>
-                ))}
-              </Select>
-              {srArchitects.length === 0 && (
-                <p className="text-xs text-muted-foreground">
-                  No active Senior Architects yet — create one in Users first.
-                </p>
-              )}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="space-y-2">
-              <Label htmlFor="type">Type (optional)</Label>
-              <Input
-                id="type"
-                value={type}
-                onChange={(e) => setType(e.target.value)}
-                list="project-types"
-                placeholder="e.g. Residential"
-                disabled={submitting}
-              />
-              <datalist id="project-types">
-                {PROJECT_TYPES.map((t) => (
-                  <option key={t} value={t} />
-                ))}
-              </datalist>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="location">Location (optional)</Label>
-              <Input
-                id="location"
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                disabled={submitting}
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="status">Status</Label>
-              <Select
-                id="status"
-                value={status}
-                onChange={(e) => setStatus(e.target.value as ProjectStatus)}
-                disabled={submitting}
-              >
-                {PROJECT_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {PROJECT_STATUS_LABELS[s]}
+
+            {canChooseOwner && (
+              <div className="space-y-1.5">
+                <Label htmlFor="owner">Owner (Senior Architect)</Label>
+                <Select
+                  id="owner"
+                  value={ownerId}
+                  onChange={(e) => setOwnerId(e.target.value)}
+                  disabled={submitting}
+                  required
+                >
+                  <option value="" disabled>
+                    Select an owner…
                   </option>
-                ))}
-              </Select>
+                  {srArchitects.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.full_name}
+                    </option>
+                  ))}
+                </Select>
+                {srArchitects.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    No active Senior Architects yet — create one in Users first.
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="type">Type</Label>
+                <Select
+                  id="type"
+                  value={type}
+                  onChange={(e) => setType(e.target.value)}
+                  disabled={submitting}
+                >
+                  <option value="">—</option>
+                  {PROJECT_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {PROJECT_TYPE_LABELS[t]}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="location">Location</Label>
+                <Input
+                  id="location"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  disabled={submitting}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="status">Status</Label>
+                <Select
+                  id="status"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as ProjectStatus)}
+                  disabled={submitting}
+                >
+                  {PROJECT_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {PROJECT_STATUS_LABELS[s]}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             </div>
-          </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="description">Description (optional)</Label>
-            <Textarea
-              id="description"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              disabled={submitting}
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="client_name">Client name (optional)</Label>
+            <div className="space-y-1.5">
+              <Label htmlFor="client_name">Client name</Label>
               <Input
                 id="client_name"
                 value={clientName}
@@ -258,55 +249,72 @@ export function ProjectFormDialog(props: Props) {
                 disabled={submitting}
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="client_email">Client email (optional)</Label>
-              <Input
-                id="client_email"
-                type="email"
-                value={clientEmail}
-                onChange={(e) => setClientEmail(e.target.value)}
-                placeholder="Used to match the client's portal access"
+
+            <div className="space-y-1.5">
+              <Label htmlFor="description">Description</Label>
+              <Textarea
+                id="description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
                 disabled={submitting}
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="space-y-2">
-              <Label htmlFor="budget">Budget estimate (₹, optional)</Label>
-              <Input
-                id="budget"
-                type="number"
-                min="0"
-                step="0.01"
-                inputMode="decimal"
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-                placeholder="0.00"
-                disabled={submitting}
-              />
+          {/* Edit-only details — kept out of the fast create flow. Client email
+              is otherwise captured at BOQ dispatch (CLAUDE.md §9). */}
+          {editing && (
+            <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="client_email">Client email</Label>
+                <Input
+                  id="client_email"
+                  type="email"
+                  value={clientEmail}
+                  onChange={(e) => setClientEmail(e.target.value)}
+                  placeholder="Used to match the client's portal access"
+                  disabled={submitting}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="budget">Budget (₹)</Label>
+                  <Input
+                    id="budget"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    value={budget}
+                    onChange={(e) => setBudget(e.target.value)}
+                    placeholder="0.00"
+                    disabled={submitting}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="start_date">Start date</Label>
+                  <Input
+                    id="start_date"
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    disabled={submitting}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="end_date">End date</Label>
+                  <Input
+                    id="end_date"
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    disabled={submitting}
+                  />
+                </div>
+              </div>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="start_date">Start date (optional)</Label>
-              <Input
-                id="start_date"
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                disabled={submitting}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="end_date">End date (optional)</Label>
-              <Input
-                id="end_date"
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                disabled={submitting}
-              />
-            </div>
-          </div>
+          )}
 
           <DialogFooter>
             <Button

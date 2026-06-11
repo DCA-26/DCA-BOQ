@@ -1,31 +1,44 @@
-# API_REFERENCE.md — Endpoints & Server Actions
+# API_REFERENCE.md — Endpoints & Server Actions (Final)
 
-Conventions: all routes require auth; every mutation re-checks role server-side; RLS is the real boundary. Responses never include fields the caller's role cannot see. Errors return a friendly `message` plus a machine `code`.
+All routes require auth. Every mutation re-checks role server-side. RLS is the real boundary.
 
 ---
 
-## Auth & users
+## Setup & auth
 
-| Action | Method | Path | Role | Notes |
-|---|---|---|---|---|
-| Sign in | POST | `/api/auth/login` | all | email/pw; clients use Google OAuth |
-| Sign out | POST | `/api/auth/logout` | all | |
-| List users | GET | `/api/users` | admin | |
-| Create user | POST | `/api/users` | admin | name, email, role, company, phone |
-| Update user | PATCH | `/api/users/:id` | admin | |
-| Deactivate user | POST | `/api/users/:id/deactivate` | admin | sets `is_active=false` |
+| Action | Method | Path | Role |
+|---|---|---|---|
+| First-run setup | POST | `/api/setup` | first user only |
+| Sign in | POST | `/api/auth/login` | all |
+| Sign out | POST | `/api/auth/logout` | all |
+
+## Users
+
+| Action | Method | Path | Role |
+|---|---|---|---|
+| List users | GET | `/api/users` | admin |
+| Create user | POST | `/api/users` | admin |
+| Update user | PATCH | `/api/users/:id` | admin |
+| Deactivate | POST | `/api/users/:id/deactivate` | admin |
+
+## Org settings
+
+| Action | Method | Path | Role |
+|---|---|---|---|
+| Get settings | GET | `/api/settings` | admin |
+| Update settings | PATCH | `/api/settings` | admin |
 
 ## Projects & team
 
-| Action | Method | Path | Role | Notes |
-|---|---|---|---|---|
-| List projects | GET | `/api/projects` | scoped | RLS scopes results |
-| Create project | POST | `/api/projects` | admin, sr | auto code |
-| Update project | PATCH | `/api/projects/:id` | admin, sr (own) | |
-| Change status | POST | `/api/projects/:id/status` | admin, sr (own) | blocks archive w/ open tenders |
-| List team | GET | `/api/projects/:id/team` | admin, sr (own), jr (member) | |
-| Add team member | POST | `/api/projects/:id/team` | admin, sr (own) | assigns existing jr |
-| Remove team member | DELETE | `/api/projects/:id/team/:userId` | admin, sr (own) | blocks if owns draft BOQs |
+| Action | Method | Path | Role |
+|---|---|---|---|
+| List projects | GET | `/api/projects` | scoped by role |
+| Create project | POST | `/api/projects` | admin, sr |
+| Update project | PATCH | `/api/projects/:id` | admin, sr (own) |
+| Change status | POST | `/api/projects/:id/status` | admin, sr (own) |
+| List team | GET | `/api/projects/:id/team` | admin, sr (own), jr (member) |
+| Add team member | POST | `/api/projects/:id/team` | admin, sr (own) |
+| Remove member | DELETE | `/api/projects/:id/team/:userId` | admin, sr (own) |
 
 ## Material library
 
@@ -34,74 +47,78 @@ Conventions: all routes require auth; every mutation re-checks role server-side;
 | List/search | GET | `/api/library` | admin, sr, jr |
 | Create item | POST | `/api/library` | admin, sr |
 | Update item | PATCH | `/api/library/:id` | admin, sr |
-| Soft-delete item | DELETE | `/api/library/:id` | admin, sr |
+| Soft-delete | DELETE | `/api/library/:id` | admin, sr |
 
 ## BOQ
 
-| Action | Method | Path | Role | Notes |
-|---|---|---|---|---|
-| List BOQs | GET | `/api/boqs?project=` | scoped | |
-| Create BOQ | POST | `/api/boqs` | jr | on assigned project |
-| Get BOQ | GET | `/api/boqs/:id` | scoped | via `boq_items_visible` |
-| Add section | POST | `/api/boqs/:id/sections` | jr | |
-| Reorder sections | PATCH | `/api/boqs/:id/sections/order` | jr | |
-| Add item (manual) | POST | `/api/boqs/:id/items` | jr | |
-| Import from library | POST | `/api/boqs/:id/items/import` | jr | multi-select |
-| Update item | PATCH | `/api/boqs/:id/items/:itemId` | jr (draft), sr (review) | logs audit on rate/qty/gst |
-| Delete item | DELETE | `/api/boqs/:id/items/:itemId` | jr | recalcs totals |
-| Autosave draft | POST | `/api/boqs/:id/autosave` | jr | every 30s |
-| Submit for review | POST | `/api/boqs/:id/submit` | jr | validates, freezes vN, notifies sr |
-| Reject | POST | `/api/boqs/:id/reject` | sr | comment required |
-| Approve & dispatch | POST | `/api/boqs/:id/dispatch` | sr | needs client email; emails client |
-| Version history | GET | `/api/boqs/:id/versions` | admin, sr, jr | |
-| Version diff | GET | `/api/boqs/:id/versions/diff?a=&b=` | admin, sr, jr | |
+| Action | Method | Path | Role |
+|---|---|---|---|
+| List BOQs | GET | `/api/boqs?project=` | scoped |
+| Create BOQ | POST | `/api/boqs` | jr, sr, admin |
+| Get BOQ | GET | `/api/boqs/:id` | scoped (via boq_items_visible) |
+| Add section | POST | `/api/boqs/:id/sections` | jr, sr, admin |
+| Reorder sections | PATCH | `/api/boqs/:id/sections/order` | jr |
+| Add item | POST | `/api/boqs/:id/items` | jr |
+| Import from library | POST | `/api/boqs/:id/items/import` | jr |
+| Update item | PATCH | `/api/boqs/:id/items/:itemId` | jr (draft), sr (review), admin |
+| Delete item | DELETE | `/api/boqs/:id/items/:itemId` | jr |
+| Delete section | DELETE | `/api/boqs/:id/sections/:sectionId` | jr |
+| Save all (autosave) | POST | `/api/boqs/:id/save` | jr, sr, admin |
+| Submit for review | POST | `/api/boqs/:id/submit` | jr |
+| Sr. approve | POST | `/api/boqs/:id/approve` | sr, admin |
+| Sr. reject | POST | `/api/boqs/:id/reject` | sr, admin |
+| Dispatch to client | POST | `/api/boqs/:id/dispatch` | sr, admin |
+| Resubmit | POST | `/api/boqs/:id/resubmit` | jr |
+| Version history | GET | `/api/boqs/:id/versions` | admin, sr, jr |
+| Approval history | GET | `/api/boqs/:id/approval-history` | admin, sr, jr |
 
 ## Client portal
 
-| Action | Method | Path | Role | Notes |
-|---|---|---|---|---|
-| View dispatched BOQ | GET | `/api/client/boqs/:id` | client | email-matched |
-| Approve | POST | `/api/client/boqs/:id/approve` | client | → finalized |
-| Request revision | POST | `/api/client/boqs/:id/revise` | client | overall note + per-item remarks |
+| Action | Method | Path | Role |
+|---|---|---|---|
+| View dispatched BOQ | GET | `/api/client/boqs/:id` | client |
+| Approve | POST | `/api/client/boqs/:id/approve` | client |
+| Request revision | POST | `/api/client/boqs/:id/revise` | client |
 
 ## Aggregator
 
 | Action | Method | Path | Role |
 |---|---|---|---|
-| List project BOQs + totals | GET | `/api/projects/:id/aggregator` | admin, sr, jr |
+| List project BOQs | GET | `/api/projects/:id/aggregator` | admin, sr, jr |
 | Save aggregation | POST | `/api/aggregations` | admin, sr, jr |
 | Get aggregation | GET | `/api/aggregations/:id` | admin, sr, jr |
 | Export PDF | GET | `/api/aggregations/:id/export.pdf` | admin, sr, jr |
 | Export Excel | GET | `/api/aggregations/:id/export.xlsx` | admin, sr, jr |
-| Delete aggregation | DELETE | `/api/aggregations/:id` | admin, sr, jr |
+| Delete | DELETE | `/api/aggregations/:id` | admin, sr, jr |
 
 ## Tender & bids
 
-| Action | Method | Path | Role | Notes |
-|---|---|---|---|---|
-| Create tender | POST | `/api/tenders` | sr, jr | finalized BOQ only |
-| Invite contractors | POST | `/api/tenders/:id/invite` | sr, jr | |
-| Publish | POST | `/api/tenders/:id/publish` | sr, jr | needs ≥1 invite; emails |
-| View tender (contractor) | GET | `/api/tenders/:id` | contractor (invited) | item/unit/qty only |
-| Save bid draft | POST | `/api/tenders/:id/bid/draft` | contractor | |
-| Submit bid | POST | `/api/tenders/:id/bid/submit` | contractor | locks; blocked past deadline |
-| Request negotiation | POST | `/api/tenders/:id/negotiate` | contractor | post-submit, pre-deadline |
-| Resolve negotiation | POST | `/api/amendments/:id/resolve` | sr | accept/decline + note |
-| Comparison matrix | GET | `/api/tenders/:id/matrix` | admin, sr | post-amendment rates |
-| Export matrix PDF | GET | `/api/tenders/:id/matrix/export.pdf` | admin, sr | A3 |
-| Export matrix Excel | GET | `/api/tenders/:id/matrix/export.xlsx` | admin, sr | |
-| Award L1 | POST | `/api/tenders/:id/award` | admin, sr | atomic; LOI + emails; tie → manual |
+| Action | Method | Path | Role |
+|---|---|---|---|
+| Create tender | POST | `/api/tenders` | sr, jr, admin |
+| Invite contractors | POST | `/api/tenders/:id/invite` | sr, jr, admin |
+| Publish | POST | `/api/tenders/:id/publish` | sr, jr, admin |
+| Contractor view | GET | `/api/tenders/:id` | contractor (invited) |
+| Save bid draft | POST | `/api/tenders/:id/bid/draft` | contractor |
+| Submit bid | POST | `/api/tenders/:id/bid/submit` | contractor |
+| Request negotiation | POST | `/api/tenders/:id/negotiate` | contractor |
+| Resolve negotiation | POST | `/api/amendments/:id/resolve` | sr, admin |
+| Comparison matrix | GET | `/api/tenders/:id/matrix` | admin, sr |
+| Export matrix PDF | GET | `/api/tenders/:id/matrix/export.pdf` | admin, sr |
+| Export matrix Excel | GET | `/api/tenders/:id/matrix/export.xlsx` | admin, sr |
+| Award L1 | POST | `/api/tenders/:id/award` | admin, sr |
 
-## Notifications
+## Activity & notifications
 
 | Action | Method | Path | Role |
 |---|---|---|---|
+| List activity | GET | `/api/activity` | admin |
 | List notifications | GET | `/api/notifications` | all |
 | Mark read | POST | `/api/notifications/:id/read` | all |
 | Mark all read | POST | `/api/notifications/read-all` | all |
 
 ---
 
-## Standard error codes
+## Error codes
 
-`AUTH_INVALID` · `FORBIDDEN` · `NOT_ASSIGNED` · `VALIDATION_FAILED` · `STATE_CONFLICT` (wrong status for action) · `DEADLINE_PASSED` · `ALREADY_AWARDED` · `TIE_REQUIRES_SELECTION` · `REFERENCED_CANNOT_DELETE` · `EMAIL_SEND_FAILED`.
+`AUTH_INVALID` · `FORBIDDEN` · `NOT_ASSIGNED` · `VALIDATION_FAILED` · `STATE_CONFLICT` · `DEADLINE_PASSED` · `ALREADY_AWARDED` · `TIE_REQUIRES_SELECTION` · `REFERENCED_CANNOT_DELETE` · `EMAIL_SEND_FAILED` · `SETUP_REQUIRED` · `ACCESS_PENDING`

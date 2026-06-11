@@ -326,7 +326,7 @@ export async function notifyBoqApproved(opts: {
       intro: `Hi ${r.full_name}, ${who} has approved the Bill of Quantities for ${opts.projectName}.`,
       bodyLines: [
         `<strong>BOQ:</strong> ${opts.title} (${ref})`,
-        "The BOQ is now finalized and locked. You can raise a tender from it.",
+        "The BOQ is now approved and locked. You can raise a tender from it.",
       ],
       ctaLabel: "Open the BOQ",
       ctaUrl: link,
@@ -336,7 +336,7 @@ export async function notifyBoqApproved(opts: {
       userId: r.id,
       type: "boq_approved",
       title: `BOQ approved — ${ref}`,
-      message: `${who} approved ${opts.title}. It is now finalized.`,
+      message: `${who} approved ${opts.title}. It is now approved and locked.`,
       referenceId: opts.boqId,
       referenceType: "boq",
       emailSent,

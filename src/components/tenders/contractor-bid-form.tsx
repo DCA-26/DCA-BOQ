@@ -25,6 +25,7 @@ import {
 export type BidItem = {
   id: string;
   item_name: string;
+  short_description: string | null;
   unit: string;
   quantity: number;
 };
@@ -212,6 +213,11 @@ export function ContractorBidForm({
                         <span className="text-muted-foreground">{i + 1}. </span>
                         {it.item_name}
                       </div>
+                      {it.short_description && (
+                        <div className="text-xs text-muted-foreground">
+                          {it.short_description}
+                        </div>
+                      )}
                       <div className="text-xs text-muted-foreground">
                         Qty: {it.quantity} {it.unit}
                       </div>

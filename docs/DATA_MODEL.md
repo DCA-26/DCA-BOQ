@@ -1,28 +1,36 @@
-# DATA_MODEL.md — Schema Reference
+# DATA_MODEL.md — Schema Reference (Final)
 
-All tables have RLS enabled. Financial masking is done through views, never the frontend.
+All tables have RLS enabled. Financial masking via views, never frontend.
 
 ---
 
-## Identity & projects
+## Identity & org
 
 ### profiles
-`id (UUID, FK auth.users)` · `full_name` · `email` · `role` (admin/sr_architect/jr_architect/client/contractor) · `company_name` · `phone` · `is_active (bool)`
+`id (UUID, FK auth.users)` · `full_name` · `email` · `role` (admin/sr_architect/jr_architect/client/contractor) · `company_name` · `phone` · `status` (active/inactive/suspended) · `is_active (bool)`
+
+### organization_settings
+`id` · `org_name` · `org_logo_url` · `default_currency` (default INR) · `address` · `phone` · `email`
+Single-row table. Created during first-run setup.
+
+---
+
+## Projects
 
 ### projects
-`id` · `project_code` (auto `PROJ-YYYY-NNN`) · `name` · `description` · `location` · `type` · `status` (active/on_hold/completed/archived) · `sr_architect_id (FK profiles)` · `client_email` · `client_name` · `budget_estimate` · `start_date` · `end_date`
-RLS: Sr. sees own; Jr. via `project_team`; client via `client_email`; admin all.
+`id` · `project_code` (auto `PROJ-YYYY-NNN`) · `project_name` · `description` · `location` · `project_type` (residential/commercial/industrial/institutional/mixed_use/other) · `status` (draft/active/on_hold/completed/cancelled/archived) · `sr_architect_id (FK profiles)` · `client_id (FK profiles, nullable)` · `client_email` · `client_name` · `budget_estimate` · `start_date` · `end_date` · `created_by`
+RLS: Sr. sees own; Jr. via `project_team`; client via `client_id`; admin all.
 
 ### project_team
-`id` · `project_id` · `user_id` · `role_in_project` · `assigned_by`
-Jr. Architect sees a project only if a row here matches their `user_id`.
+`id` · `project_id` · `user_id` · `role_in_project` (sr_architect/jr_architect) · `assigned_by` · `assigned_date` · `status` (active/removed)
+Jr. Architect sees a project only if a row here matches their `user_id` with `status = active`.
 
 ---
 
 ## Material library
 
 ### material_library
-`id` · `item_code` (auto `LIB-CAT-NNN`) · `item_name` · `category` (Civil/Electrical/Interior/Plumbing/HVAC/Fire Safety/Finishing/Landscaping) · `sub_category` · `unit` · `standard_rate` · `gst_percent` (0/5/9/12/18/28) · `description` · `is_active`
+`id` · `item_code` (auto `LIB-CAT-NNN`) · `item_name` · `description` · `category` (Civil/Electrical/Interior/Plumbing/HVAC/Fire Safety/Finishing/Landscaping) · `sub_category` · `unit` · `default_rate` · `gst_percent` (0/5/9/12/18/28) · `boq_type` · `is_active`
 Reference only — copied into BOQ items on import, then independent.
 
 ---
@@ -30,28 +38,30 @@ Reference only — copied into BOQ items on import, then independent.
 ## BOQ core
 
 ### boqs
-`id` · `project_id` · `boq_number` (auto `BOQ-YYYY-NNN`) · `title` · `description` · `status` (draft/internal_review/client_dispatched/revision_required/finalized) · `created_by` · `reviewed_by` · `client_email` · `client_name` · `dispatch_date` · `client_revision_note` · `revision_count` · `subtotal` · `total_gst` · `grand_total` · `terms_conditions` · `validity_days`
+`id` · `project_id` · `boq_number` (auto `BOQ-YYYY-NNN`) · `boq_title` · `boq_type` (civil/electrical/plumbing/interior/hvac/fire_safety/finishing/landscaping/other) · `boq_mode` (detailed/lump_sum/schedule_of_rates, default: detailed) · `description` · `version` (int, default 1) · `status` (draft/pending_sr_review/revision_required/sr_approved/client_review/client_revision/client_approved) · `created_by` · `reviewed_by` · `client_email` · `client_name` · `dispatch_date` · `client_revision_note` · `revision_count` · `total_amount` · `total_gst` · `grand_total` · `terms_conditions` · `validity_days` · `notes`
 
 ### boq_sections
-`id` · `boq_id` · `section_type` (Civil/Electrical/Plumbing/Interior/HVAC/Fire Safety/Finishing/Landscaping/Other) · `section_name` · `display_order` · `section_total`
-`section_type` classifies the section (e.g. a "Civil Work" section is type `Civil`). It drives the calculation path (interior types use length × width; others use quantity × rate) and lets reports group/filter by trade.
+`id` · `boq_id` · `section_type` (Civil/Electrical/Plumbing/Interior/HVAC/Fire Safety/Finishing/Landscaping/Other) · `section_name` · `section_order` (int, default 0) · `section_total`
+`section_type` determines the calculation path (interior uses L×W; others use qty×rate).
 
 ### boq_items
-`id` · `boq_id` · `section_id` · `library_item_id (nullable)` · `item_code` · `item_name` · `unit` · `quantity` · `architect_rate` · `gst_percent` · `length (nullable)` · `width (nullable)` · `short_description` · `detailed_description` · `amount (generated)` · `gst_amount (generated)` · `total_with_gst (generated)` · `display_order` · `remarks`
+`id` · `boq_id` · `section_id` · `library_item_id (nullable)` · `item_code` · `item_name` · `short_description` · `detailed_description` · `unit` · `quantity` · `architect_rate` · `gst_percent` · `length (nullable)` · `width (nullable)` · `amount (generated)` · `gst_amount (generated)` · `total_with_gst (generated)` · `sort_order` · `remarks`
+
 Two description levels:
-- `short_description` — system default, one-line summary shown by default in tables and the contractor tender view (e.g. "Vitrified tile 600×600").
-- `detailed_description` — optional rich material spec: dimensions, colour, size, finish, brand/grade, etc. (e.g. "Vitrified glazed tile, 600×600mm, matte ivory, 9mm thick, premium grade"). Shown on expand and in detailed PDF/Excel exports.
+- `short_description` — one-line default shown in tables and contractor view.
+- `detailed_description` — optional material spec (dimensions, colour, size, finish, grade), shown on expand and in detailed exports.
 
 ---
 
-## Versioning & audit
+## Versioning & approval
 
 ### boq_versions
-`id` · `boq_id` · `version_number` · `snapshot (JSONB — full denormalized BOQ)` · `status_at_snapshot` · `triggered_by` · `created_at`
-Written on every entry into `internal_review` and on `finalized`. Read-only.
+`id` · `boq_id` · `version_number` · `snapshot_data (JSONB)` · `created_by` · `notes` · `created_at`
+Written on submit, resubmit, and client_approved. Read-only once created.
 
-### boq_revision_notes
-`id` · `boq_id` · `version_number` · `note_text` · `created_by` · `created_at`
+### approval_history
+`id` · `boq_id` · `action` (created/submitted/sr_approved/sr_rejected/dispatched/client_approved/client_revision/resubmitted) · `performed_by` · `performed_by_name` · `notes` · `version_number` · `from_status` · `to_status` · `created_at`
+Every status transition and BOQ creation creates a record. Drives the timeline in the approval panel.
 
 ### boq_item_remarks
 `id` · `boq_id` · `boq_item_id` · `client_email` · `remark_text` · `is_resolved` · `created_at`
@@ -59,6 +69,9 @@ Written on every entry into `internal_review` and on `finalized`. Read-only.
 ### boq_audit_log
 `id` · `boq_id` · `boq_item_id` · `field` · `old_value` · `new_value` · `changed_by` · `created_at`
 Trigger on `boq_items` UPDATE for `architect_rate`, `quantity`, `gst_percent`.
+
+### client_revision_requests
+`id` · `boq_id` · `requested_by` · `requested_by_name` · `revision_notes` · `status` (pending/resolved) · `version_number` · `created_at`
 
 ---
 
@@ -92,24 +105,28 @@ Trigger on `boq_items` UPDATE for `architect_rate`, `quantity`, `gst_percent`.
 
 ### boq_amendments
 `id` · `boq_id` · `tender_id` · `requested_by (contractor_id)` · `boq_item_id` · `original_rate` · `proposed_rate` · `justification` · `status` (pending/accepted/declined) · `sr_response_note` · `created_at` · `resolved_at`
-Writable only when `tender.status = published AND NOW() < submission_deadline`. Not a version.
+Only writable when `tender.status = published AND NOW() < submission_deadline`.
 
 ---
 
-## Notifications
+## Activity & notifications
+
+### activity_log
+`id` · `action` · `entity_type` · `entity_id` · `performed_by` · `performed_by_name` · `details` · `project_id` · `created_at`
+Records: project_created, project_status_changed, team_member_added/removed, user_created, boq_created, boq_status_changed, tender_created, bid_submitted, system_setup.
 
 ### notifications
-`id` · `user_id` · `type` · `title` · `message` · `reference_id` · `reference_type` · `is_read` · `email_sent` · `created_at`
+`id` · `recipient_id` · `title` · `message` · `type` (info/assignment/removal/project_update/system) · `is_read` · `link` · `project_id` · `reference_id` · `reference_type` · `email_sent` · `created_at`
 
 ---
 
-## Required views (RLS-enforced masking)
+## Required views
 
 ### boq_items_visible
-Returns full fields for admin/sr_architect/jr_architect/client. For contractor returns ONLY `item_name, unit, quantity` — hidden fields absent from payload.
+Full fields for admin/sr_architect/jr_architect/client. Contractor sees ONLY `item_name, short_description, unit, quantity`.
 
 ### vendor_bid_items_visible
-`quoted_rate = NULL` for jr_architect. Contractor sees only their own bid's rows.
+`quoted_rate = NULL` for jr_architect. Contractor sees only own bid rows.
 
 ---
 

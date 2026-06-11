@@ -49,6 +49,14 @@ describe("lineItemAmounts — standard (quantity × rate)", () => {
     expect(r.totalWithGst).toBe(500);
   });
 
+  it("handles the 9% slab (added in the 3→6 GST expansion)", () => {
+    // 8 × ₹2,500 = ₹20,000; 9% → ₹1,800
+    const r = lineItemAmounts({ quantity: 8, rate: 2500, gstPercent: 9 });
+    expect(r.amount).toBe(20000);
+    expect(r.gstAmount).toBe(1800);
+    expect(r.totalWithGst).toBe(21800);
+  });
+
   it("rounds the base to paise before GST", () => {
     // 3 × 33.333 = 99.999 → 100.00; 5% → 5.00
     const r = lineItemAmounts({ quantity: 3, rate: 33.333, gstPercent: 5 });

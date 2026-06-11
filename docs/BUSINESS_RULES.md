@@ -1,12 +1,10 @@
-# BUSINESS_RULES.md — Logic & Calculations
-
-The authoritative rules for computation, state, and edge handling. The database is the source of truth for all money.
+# BUSINESS_RULES.md — Logic & Calculations (Final)
 
 ---
 
 ## 1. Calculation engine
 
-Triggers: on create / update / delete of a BOQ item.
+Triggers: on create/update/delete of a BOQ item.
 
 ```
 Standard item (section_type = Civil/Electrical/Plumbing/HVAC/etc):
@@ -23,33 +21,44 @@ Common (all items):
 Section total = SUM(total_with_gst) WHERE section_id = current
 Grand total   = SUM(section_total)  WHERE boq_id    = current
 
-Bid amount:
+BOQ-level totals:
+  total_amount = SUM(amount) all items
+  total_gst    = SUM(gst_amount) all items
+  grand_total  = SUM(total_with_gst) all items
+
+Bid:
   quoted_amount = quoted_rate × quantity
 ```
 
-The formula path is selected by the section's `section_type`: Interior-type sections use the area calculation; all other trade types use quantity × rate.
-
-`amount`, `gst_amount`, `total_with_gst`, `quoted_amount` are **generated columns**. Client-side math is preview only and is never persisted.
-
-Money is stored as numeric(14,2) or integer paise — never float. Indian grouping (`₹ XX,XX,XXX`) is applied at display only.
+Formula path selected by `section_type` and presence of length/width.
+Generated columns are DB truth. Client-side math is preview only.
+Money: numeric(14,2), never float. Indian grouping at display only.
 
 ---
 
-## 2. BOQ state machine
+## 2. BOQ state machine (7 states — final)
 
 ```
-draft → internal_review → client_dispatched → finalized
-  ↑            │                   │
-  └─ Sr rejects (comment required, revision_count++, new version)
-               │                   │
-               └───────────────────┴─ client requests revision → Sr resolves → re-dispatch (new version)
+draft ──(Jr submit)──> pending_sr_review ──(Sr approve)──> sr_approved ──(Sr dispatch)──> client_review
+  ^                          │                                                               │
+  │                          │ (Sr reject)                                                   │
+  └── revision_required <────┘                                                               │
+  ^                                                                                          │
+  │ (Jr resubmit)                                                                            │
+  │                           client_revision <───(client requests revision)─────────────────┤
+  │ (Jr resubmit)                                                                            │
+  └──────────────────────────────────────────────────────────────────────────────────────────┘
+                                                                                             │
+                                               client_approved <──(client approves)──────────┘
 ```
 
 Transition ownership:
-- `jr_architect`: draft → internal_review
-- `sr_architect`: internal_review → draft (reject), internal_review → client_dispatched
-- `client`: client_dispatched → finalized, or request revision
-- After `finalized`: immutable; "Raise Tender" unlocks.
+- Jr: draft → pending_sr_review, revision_required → pending_sr_review, client_revision → pending_sr_review
+- Sr: pending_sr_review → sr_approved, pending_sr_review → revision_required (reject + comment), sr_approved → client_review (dispatch + client email)
+- Client: client_review → client_approved, client_review → client_revision (+ remarks)
+- After client_approved: BOQ is immutable. Tender unlocks.
+
+Key: `sr_approved` is an intermediate state. Sr. approves internally, then dispatches as a separate action.
 
 ---
 
@@ -57,85 +66,88 @@ Transition ownership:
 
 | | Version | Amendment |
 |---|---|---|
-| Stored in | `boq_versions` (JSONB snapshot) | `boq_amendments` (single item delta) |
-| Trigger | entry into `internal_review`, and `finalized` | contractor negotiation accepted |
-| Scope | whole BOQ | one item rate |
-| Window | any submission gate | tender published, before deadline |
-| Effect | freezes a read-only snapshot | updates `boq_items.architect_rate` + recalcs that bid |
+| Stored in | `boq_versions` (JSONB) | `boq_amendments` (single item) |
+| Trigger | submit, resubmit, client_approved | contractor negotiation accepted |
+| Scope | whole BOQ snapshot | one item rate |
+| Window | submission gates | tender published, before deadline |
+| Effect | frozen read-only snapshot | updates architect_rate + recalcs bid |
 
-First submit = v1; each rejection/revision cycle increments. Previous versions are read-only forever.
-
----
-
-## 4. Sr. Architect edit rule
-
-Sr. edits during `internal_review` do NOT loop back to Jr. They proceed forward. Each change writes `boq_audit_log` (field, old, new, actor, timestamp) and notifies Jr. — no action required from Jr.
+First submit = v1. Each rejection/revision + resubmit increments version.
 
 ---
 
-## 5. Client revision rule
+## 4. Approval history
 
-- Overall note required; per-item remarks optional (`boq_item_remarks`).
-- Status stays `client_dispatched` until Sr. resolves and re-dispatches.
-- Sr. can mark each remark resolved; re-dispatch with unresolved remarks is allowed with a warning.
-- `revision_count` increments and is surfaced to the client ("Revision N").
+Every BOQ status change creates an `approval_history` record: action, performer, notes, from/to status, version number. Actions: created, submitted, sr_approved, sr_rejected, dispatched, client_approved, client_revision, resubmitted.
 
 ---
 
-## 6. Library independence
+## 5. Sr. Architect edit rule
 
-`material_library.standard_rate` pre-fills `boq_item.architect_rate` on import. After import the two are independent — changing the library rate has zero effect on existing BOQ items. Referenced library items are soft-deleted (`is_active = false`), never hard-deleted.
-
----
-
-## 7. Negotiation rules
-
-- Allowed only when `tender.status = published AND NOW() < submission_deadline` AND the contractor has submitted a bid.
-- Sr. accept → item rate updated, amendment recorded, contractor's `vendor_bid_items.quoted_rate` synced, contractor notified.
-- Sr. decline → optional counter-note, contractor notified.
-- Loop may repeat until the deadline. After deadline, no amendments.
+Sr. edits during `pending_sr_review` proceed forward (no loop back to Jr.). Each change writes `boq_audit_log` and notifies Jr. — no action required from Jr.
 
 ---
 
-## 8. Comparison matrix & L1
+## 6. Client revision rule
+
+Overall note required; per-item remarks optional. Status becomes `client_revision`. Jr. sees it in their dashboard, edits, resubmits → back to `pending_sr_review`. Per-item remarks stored in `boq_item_remarks`, Sr. can mark resolved before dispatching again.
+
+---
+
+## 7. Library independence
+
+Library rates pre-fill `architect_rate` on import. After import: independent. Library changes don't affect existing BOQs. Referenced items soft-deleted only.
+
+---
+
+## 8. BOQ types and modes
+
+**boq_type** (on BOQ): classifies the whole BOQ (civil, electrical, plumbing, interior, hvac, fire_safety, finishing, landscaping, other).
+**section_type** (on section): classifies the section and determines the calc path.
+**boq_mode**: detailed (default, line-by-line items), lump_sum, schedule_of_rates.
+
+Library items are tagged with `boq_type` for filtering in the picker modal.
+
+---
+
+## 9. Negotiation rules
+
+Allowed only when `tender.status = published AND NOW() < deadline` AND contractor has submitted. Sr. accept → item updated, amendment recorded, bid recalced. Sr. decline → counter-note. Loop repeats until deadline.
+
+---
+
+## 10. Comparison matrix & L1
 
 ```
 deviation% = (contractor_rate − architect_rate) / architect_rate × 100
 green   : |deviation| ≤ 5%
-red     : deviation > +5%   (over budget)
-orange  : deviation < −5%   (suspiciously low)
-L1      : lowest grand total → entire column gold + "L1" badge
+red     : deviation > +5%
+orange  : deviation < −5%
+L1      : lowest grand total → gold column + badge
+tie     : flag both, manual Sr. selection
 ```
 
-Matrix uses post-amendment rates. Tie on lowest total → flag both "L1 (Tie)", require manual Sr. selection.
+Matrix uses post-amendment rates.
 
 ---
 
-## 9. Award rule (atomic)
+## 11. Award rule (atomic)
 
-On "Award to L1", in a single transaction:
-1. `tenders.status = awarded`
-2. Freeze all bids (read-only)
-3. Generate LOI PDF (DCA letterhead, winning contractor, agreed item rates, grand total, signature block, date)
-4. Email LOI PDF to L1
-5. Email "tender closed, thank you" to all other contractors (no financials)
-6. Notify project team in-app
-
-Any step failing rolls back the whole transaction; status unchanged; Admin alerted. Awarding an already-awarded tender is blocked.
+On "Award to L1", single transaction: (1) tenders.status = awarded, (2) freeze all bids, (3) generate LOI PDF (DCA letterhead + agreed rates + total), (4) email LOI to L1, (5) email "closed" to others, (6) notify team. Any failure → full rollback.
 
 ---
 
-## 10. Validation thresholds
+## 12. Validation thresholds
 
 - Quantity > 0; length/width > 0 for interior items.
 - Rate ≥ 0 (0 allowed with warning; negative blocked).
 - GST ∈ {0, 5, 9, 12, 18, 28}.
-- Tender deadline must be in the future.
-- At least one section per BOQ; at least one item per section.
-- At least one contractor before tender publish.
+- Tender deadline must be future.
+- ≥1 section per BOQ; ≥1 item per section.
+- ≥1 contractor before tender publish.
 
 ---
 
-## 11. Email & retry
+## 13. Activity logging
 
-Six triggers (dispatch, client approve, client revision, tender invite, bid submitted, 24h reminder) + award emails. Sender `noreply@dcaarchitects.com` / "Design Consultant Architect (DCA)". Failed sends set `email_sent = false`, retry 3× at 15-minute intervals, alert Admin on final failure. All links deep-link to the authenticated destination.
+System-wide `activity_log` records project, team, BOQ, and tender lifecycle events with actor, timestamp, and entity reference. Admin-only view. Action types: project_created, project_status_changed, team_member_added, team_member_removed, user_created, boq_created, boq_status_changed, tender_created, bid_submitted, system_setup.

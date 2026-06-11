@@ -80,9 +80,11 @@ async function fetchTotals(
   };
 }
 
-// Confirm the BOQ exists, is visible to this user, and is still editable. The
-// editor only operates on drafts in Step 6 (finalized BOQs are immutable; the
-// rest of the state machine arrives in Step 7).
+// Confirm the BOQ exists, is visible to this user, and is still editable. A BOQ
+// can be edited while drafting or while a revision is back in the author's hands
+// (revision_required / client_revision); every other status is locked
+// (CLAUDE.md §9 state machine).
+const EDITABLE_STATUSES = ["draft", "revision_required", "client_revision"];
 async function loadEditableBoq(
   supabase: DbClient,
   boqId: string,
@@ -93,7 +95,7 @@ async function loadEditableBoq(
     .eq("id", boqId)
     .maybeSingle();
   if (!data) return { ok: false, error: "You don't have access to this BOQ." };
-  if (data.status !== "draft") {
+  if (!EDITABLE_STATUSES.includes(data.status as string)) {
     return { ok: false, error: "This BOQ is locked and can no longer be edited." };
   }
   return { ok: true };

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FilePen, FileWarning, IndianRupee, Megaphone } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { formatDate, formatINR } from "@/lib/format";
 import { BOQ_STATUS_LABELS } from "@/lib/validations/boq";
@@ -22,7 +23,7 @@ type BoqRow = {
   id: string;
   boq_number: string | null;
   title: string;
-  status: "draft" | "revision_required";
+  status: "draft" | "revision_required" | "client_revision";
   grand_total: number;
   updated_at: string;
   project: { name: string } | null;
@@ -54,7 +55,7 @@ export async function JrDashboard({ userId }: { userId: string }) {
         .select(
           "id, boq_number, title, status, grand_total, updated_at, project:projects!project_id(name)",
         )
-        .eq("status", "revision_required")
+        .in("status", ["revision_required", "client_revision"])
         .eq("created_by", userId)
         .order("updated_at", { ascending: false }),
       supabase
@@ -72,12 +73,41 @@ export async function JrDashboard({ userId }: { userId: string }) {
 
   const todo = [...revisions, ...drafts]; // revisions first — they're actionable
 
+  // Combined value of the BOQs currently on the Jr's desk.
+  const workValue = todo.reduce((s, b) => s + (b.grand_total ?? 0), 0);
+
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-3 gap-3">
-        <StatCard label="Drafts" value={drafts.length} />
-        <StatCard label="Revision required" value={revisions.length} />
-        <StatCard label="Tenders published" value={tenders.length} />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        <StatCard
+          label="Drafts"
+          value={drafts.length}
+          hint="BOQs to finish and submit"
+          icon={FilePen}
+          tone="info"
+        />
+        <StatCard
+          label="Revision required"
+          value={revisions.length}
+          hint={revisions.length > 0 ? "Changes were requested" : "Nothing returned"}
+          icon={FileWarning}
+          tone={revisions.length > 0 ? "danger" : "success"}
+          emphasizeValue={revisions.length > 0}
+        />
+        <StatCard
+          label="Work in hand"
+          value={formatINR(workValue)}
+          hint={`Across ${todo.length} BOQ${todo.length === 1 ? "" : "s"}`}
+          icon={IndianRupee}
+          tone="primary"
+        />
+        <StatCard
+          label="Tenders published"
+          value={tenders.length}
+          hint="Live on your projects"
+          icon={Megaphone}
+          tone="violet"
+        />
       </div>
 
       <Card>
@@ -112,9 +142,7 @@ export async function JrDashboard({ userId }: { userId: string }) {
                         {formatINR(b.grand_total)}
                       </span>
                       <Badge
-                        variant={
-                          b.status === "revision_required" ? "destructive" : "muted"
-                        }
+                        variant={b.status === "draft" ? "muted" : "destructive"}
                       >
                         {BOQ_STATUS_LABELS[b.status]}
                       </Badge>

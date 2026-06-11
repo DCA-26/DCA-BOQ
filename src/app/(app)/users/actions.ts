@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
+import { logActivity } from "@/lib/audit";
 import {
   createUserSchema,
   updateUserSchema,
@@ -36,7 +38,8 @@ function friendly(message: string): string {
 export async function createUserAction(
   input: unknown,
 ): Promise<ActionResult> {
-  await requireRole(["admin"]); // server-side re-check; never trust the client.
+  // server-side re-check; never trust the client.
+  const { userId: actorId, profile: actor } = await requireRole(["admin"]);
 
   const parsed = createUserSchema.safeParse(input);
   if (!parsed.success) {
@@ -76,6 +79,16 @@ export async function createUserAction(
     await admin.auth.admin.deleteUser(userId);
     return { ok: false, error: friendly(profileErr.message) };
   }
+
+  // Activity feed. Logged via the actor's RLS client (performed_by = auth.uid()).
+  await logActivity(createClient(), {
+    action: "user_created",
+    performedBy: actorId,
+    performedByName: actor.full_name,
+    entityType: "user",
+    entityId: userId,
+    details: `Created ${full_name} (${role})`,
+  });
 
   revalidatePath("/users");
   return { ok: true };

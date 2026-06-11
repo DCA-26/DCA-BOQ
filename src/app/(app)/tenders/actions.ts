@@ -16,7 +16,7 @@ import {
 } from "@/lib/validations/tender";
 
 // =============================================================================
-// Tender actions (Step 10): create from a finalized BOQ, edit (draft), invite
+// Tender actions (Step 10): create from a client-approved BOQ, edit (draft), invite
 // contractors, publish, cancel, delete. Internal tool (admin/sr/jr with project
 // access). RLS is the real boundary — tenders_insert needs is_internal AND
 // has_project_access AND created_by=self; manages_tender gates update/invite.
@@ -131,15 +131,15 @@ export async function createTenderAction(input: unknown): Promise<CreateResult> 
 
   const supabase = createClient();
 
-  // The BOQ must be visible to the user and finalized.
+  // The BOQ must be visible to the user and client-approved.
   const { data: boq } = await supabase
     .from("boqs")
     .select("id, status, project_id")
     .eq("id", boq_id)
     .maybeSingle();
   if (!boq) return { ok: false, error: "You don't have access to that BOQ." };
-  if ((boq as { status: string }).status !== "finalized") {
-    return { ok: false, error: "A tender can only be raised from a finalized BOQ." };
+  if ((boq as { status: string }).status !== "client_approved") {
+    return { ok: false, error: "A tender can only be raised from a client-approved BOQ." };
   }
 
   const { data, error } = await supabase

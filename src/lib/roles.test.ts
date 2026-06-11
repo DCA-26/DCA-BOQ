@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { roleCanAccess, isRole, ROLES } from "@/lib/roles";
+import { roleCanAccess, isRole, ROLES, type Role } from "@/lib/roles";
 
 // =============================================================================
 // Role route guards (CLAUDE.md §3/§4). Frontend guards are convenience only —
@@ -34,6 +34,23 @@ describe("roleCanAccess — prefix matching", () => {
 describe("roleCanAccess — admin", () => {
   it("can reach user management", () => {
     expect(roleCanAccess("admin", "/users")).toBe(true);
+  });
+});
+
+describe("roleCanAccess — admin-only areas (§11: Activity & Settings)", () => {
+  // The Activity log (Change 8) and Settings (Change 7) are Admin only. Their
+  // routes were trimmed from every non-admin allow-list so no one sees a nav
+  // link that would just bounce at requireRole(["admin"]).
+  it("admin can reach Activity and Settings", () => {
+    expect(roleCanAccess("admin", "/activity")).toBe(true);
+    expect(roleCanAccess("admin", "/settings")).toBe(true);
+  });
+  it("no other role can reach Activity or Settings", () => {
+    const others: Role[] = ["sr_architect", "jr_architect", "client", "contractor"];
+    for (const r of others) {
+      expect(roleCanAccess(r, "/activity")).toBe(false);
+      expect(roleCanAccess(r, "/settings")).toBe(false);
+    }
   });
 });
 

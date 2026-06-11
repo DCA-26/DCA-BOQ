@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__supabase__list_projects",
+      "mcp__supabase__execute_sql",
+      "mcp__supabase__list_tables",
+      "mcp__supabase__apply_migration",
+      "PowerShell(npm test)",
+      "mcp__supabase__get_advisors",
+      "Bash(npx vitest *)",
+      "PowerShell(npm install xlsx --save 2>&1)",
+      "PowerShell(npm ls xlsx)",
+      "PowerShell(npm audit --json 2>$null)",
+      "PowerShell(npm remove xlsx)",
+      "PowerShell(npm install --save https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz 2>&1)",
+      "PowerShell(npm test 2>&1)",
+      "Bash(Select-Object -Last 15)",
+      "mcp__supabase__list_migrations",
+      "Bash(git rm *)"
+    ]
+  }
+}

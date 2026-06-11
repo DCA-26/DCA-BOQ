@@ -1,15 +1,14 @@
-import Link from "next/link";
-import { SignOutButton } from "@/components/auth/sign-out-button";
-import { AppNav } from "@/components/layout/app-nav";
+import { Sidebar } from "@/components/layout/sidebar";
+import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { createClient } from "@/lib/supabase/server";
 import { ROLE_LABELS } from "@/lib/roles";
 import type { Profile } from "@/types/database";
 
-// Authenticated chrome: a top header (identity + sign-out) plus the role-aware
-// navigation (CLAUDE.md §9). The nav is a left sidebar on desktop and a
-// horizontal, scrollable strip on mobile — both driven by the same AppNav,
-// which only shows routes the role may reach. The unread-notification count
-// (RLS-scoped to this user) drives the badge on the Notifications item.
+// Authenticated chrome: a dark, role-aware sidebar (CLAUDE.md §9) holding the
+// branding, navigation, and the signed-in identity + logout. The sidebar only
+// shows routes this role may reach; the unread-notification count (RLS-scoped
+// to this user) drives the badge on the Notifications item. On mobile the
+// sidebar collapses into a slide-in drawer behind a slim top bar.
 export async function AppShell({
   profile,
   children,
@@ -24,47 +23,29 @@ export async function AppShell({
     .eq("is_read", false);
   const unreadCount = count ?? 0;
 
-  return (
-    <div className="flex min-h-screen flex-col">
-      <header className="border-b bg-card">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4">
-          <Link href="/dashboard" className="font-semibold tracking-tight">
-            DCA <span className="text-muted-foreground">ERP</span>
-          </Link>
-          <div className="flex items-center gap-3">
-            <div className="hidden text-right sm:block">
-              <div className="text-sm font-medium leading-tight">
-                {profile.full_name}
-              </div>
-              <div className="text-xs text-muted-foreground leading-tight">
-                {ROLE_LABELS[profile.role]}
-              </div>
-            </div>
-            <SignOutButton />
-          </div>
-        </div>
-      </header>
+  // Org logo (if set on the Settings page) brands the sidebar; everyone reads it.
+  const { data: org } = await supabase
+    .from("organization_settings")
+    .select("org_logo_url")
+    .limit(1)
+    .maybeSingle();
+  const logoUrl = (org as { org_logo_url: string | null } | null)?.org_logo_url ?? null;
 
-      <div className="mx-auto flex w-full max-w-6xl flex-1">
-        <aside className="hidden w-56 shrink-0 border-r md:block">
-          <div className="sticky top-0">
-            <AppNav
-              role={profile.role}
-              orientation="vertical"
-              unreadCount={unreadCount}
-            />
-          </div>
-        </aside>
-        <div className="min-w-0 flex-1">
-          <div className="border-b md:hidden">
-            <AppNav
-              role={profile.role}
-              orientation="horizontal"
-              unreadCount={unreadCount}
-            />
-          </div>
-          <main className="px-4 py-8">{children}</main>
-        </div>
+  return (
+    <div className="flex min-h-screen bg-muted/30">
+      <Sidebar
+        role={profile.role}
+        roleLabel={ROLE_LABELS[profile.role]}
+        fullName={profile.full_name}
+        unreadCount={unreadCount}
+        logoUrl={logoUrl}
+      />
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* pt-14 on mobile clears the fixed top bar; reset on desktop. */}
+        <main className="mx-auto w-full max-w-6xl px-4 pb-12 pt-[4.5rem] md:px-8 md:pt-8">
+          <Breadcrumbs />
+          {children}
+        </main>
       </div>
     </div>
   );

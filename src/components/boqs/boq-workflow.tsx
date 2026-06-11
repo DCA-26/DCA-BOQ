@@ -3,13 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Role } from "@/lib/roles";
-import { type BoqStatus } from "@/lib/validations/boq";
+import { BOQ_STATUS_LABELS, type BoqStatus } from "@/lib/validations/boq";
 import { formatDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -17,11 +18,24 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+
+type BadgeVariant = "default" | "secondary" | "success" | "muted" | "destructive";
+
+const STATUS_VARIANT: Record<BoqStatus, BadgeVariant> = {
+  draft: "muted",
+  pending_sr_review: "secondary",
+  revision_required: "destructive",
+  sr_approved: "default",
+  client_review: "default",
+  client_revision: "destructive",
+  client_approved: "success",
+};
 import { Dialog, DialogHeader, DialogFooter } from "@/components/ui/dialog";
 import {
   submitBoqForReviewAction,
+  srApproveBoqAction,
+  requestBoqRevisionAction,
   dispatchBoqAction,
-  returnBoqToDraftAction,
 } from "@/app/(app)/boqs/workflow-actions";
 
 type WorkflowBoq = {
@@ -37,7 +51,7 @@ type WorkflowBoq = {
 
 // Workflow action panel for a BOQ. What's shown depends on the BOQ's status and
 // the viewer's role; the server actions re-check both. Client approve / request-
-// revision actions live in the client portal (Step 8).
+// revision actions live in the client portal.
 export function BoqWorkflow({
   boq,
   role,
@@ -51,17 +65,19 @@ export function BoqWorkflow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dispatchOpen, setDispatchOpen] = useState(false);
-  const [returnOpen, setReturnOpen] = useState(false);
+  const [revisionOpen, setRevisionOpen] = useState(false);
 
   const isReviewer = role === "admin" || role === "sr_architect";
+  const canResubmit =
+    boq.status === "revision_required" || boq.status === "client_revision";
 
-  async function submit() {
+  async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
     setError(null);
     setBusy(true);
-    const res = await submitBoqForReviewAction({ boq_id: boq.id });
+    const res = await action();
     setBusy(false);
     if (!res.ok) {
-      setError(res.error);
+      setError(res.error ?? "Something went wrong.");
       return;
     }
     router.refresh();
@@ -69,43 +85,62 @@ export function BoqWorkflow({
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-lg">Workflow</CardTitle>
+      <CardHeader className="p-4">
+        <CardTitle className="text-base">Approval Workflow</CardTitle>
         <CardDescription>{describe(boq.status)}</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-3 p-4 pt-0">
+        <div className="flex items-center justify-between rounded-lg border bg-muted/30 px-3 py-2">
+          <span className="text-sm text-muted-foreground">Current status</span>
+          <div className="flex items-center gap-2">
+            <Badge variant={STATUS_VARIANT[boq.status]}>
+              {BOQ_STATUS_LABELS[boq.status]}
+            </Badge>
+            <span className="text-xs font-medium text-muted-foreground">
+              v{boq.revision_count + 1}
+            </span>
+          </div>
+        </div>
+
         {error && (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
 
-        {/* Latest note coming back from a review/revision cycle. */}
-        {boq.status === "draft" && latestNote && (
-          <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        {/* Sr's note when the BOQ was sent back for changes. */}
+        {boq.status === "revision_required" && latestNote && (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
             <div className="font-medium">Changes requested</div>
             <p className="mt-1 whitespace-pre-wrap">{latestNote}</p>
           </div>
         )}
 
-        {boq.status === "revision_required" && boq.client_revision_note && (
-          <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        {/* Client's note when they asked for a revision. */}
+        {boq.status === "client_revision" && boq.client_revision_note && (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
             <div className="font-medium">Client requested a revision</div>
             <p className="mt-1 whitespace-pre-wrap">{boq.client_revision_note}</p>
           </div>
         )}
 
-        {boq.status === "client_dispatched" && (
-          <div className="rounded-md border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+        {boq.status === "sr_approved" && (
+          <div className="rounded-md border border-violet-200 bg-violet-50 px-3 py-2.5 text-sm text-violet-900">
+            Internally approved. Send it to the client when you&apos;re ready.
+          </div>
+        )}
+
+        {boq.status === "client_review" && (
+          <div className="rounded-md border bg-muted/40 px-3 py-2.5 text-sm text-muted-foreground">
             Sent to {boq.client_name ?? boq.client_email ?? "the client"}
             {boq.dispatch_date ? ` on ${formatDate(boq.dispatch_date)}` : ""}. Awaiting
             their approval.
           </div>
         )}
 
-        {boq.status === "finalized" && (
-          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-            This BOQ is finalized and locked. You can raise a tender from it in the
+        {boq.status === "client_approved" && (
+          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-900">
+            This BOQ is approved and locked. You can raise a tender from it in the
             Tenders module.
           </div>
         )}
@@ -118,51 +153,58 @@ export function BoqWorkflow({
 
         {/* ---- Action buttons ---- */}
         <div className="flex flex-wrap gap-2">
-          {boq.status === "draft" && (
-            <Button onClick={submit} disabled={busy}>
-              {busy ? "Submitting…" : "Submit for review"}
+          {(boq.status === "draft" || canResubmit) && (
+            <Button
+              onClick={() => run(() => submitBoqForReviewAction({ boq_id: boq.id }))}
+              disabled={busy}
+            >
+              {busy
+                ? "Submitting…"
+                : canResubmit
+                  ? "Resubmit for review"
+                  : "Submit for review"}
             </Button>
           )}
 
-          {boq.status === "internal_review" && isReviewer && (
+          {boq.status === "pending_sr_review" && isReviewer && (
             <>
-              <Button onClick={() => setDispatchOpen(true)} disabled={busy}>
-                Approve &amp; dispatch to client
+              <Button
+                onClick={() => run(() => srApproveBoqAction({ boq_id: boq.id }))}
+                disabled={busy}
+              >
+                Approve
               </Button>
               <Button
                 variant="outline"
-                onClick={() => setReturnOpen(true)}
+                onClick={() => setRevisionOpen(true)}
                 disabled={busy}
               >
-                Send back for changes
+                Request revision
               </Button>
             </>
           )}
 
-          {boq.status === "internal_review" && !isReviewer && (
+          {boq.status === "pending_sr_review" && !isReviewer && (
             <p className="text-sm text-muted-foreground">
               Submitted for review — awaiting a Senior Architect.
             </p>
           )}
 
-          {boq.status === "revision_required" && isReviewer && (
-            <>
-              <Button onClick={() => setDispatchOpen(true)} disabled={busy}>
-                Re-dispatch to client
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => setReturnOpen(true)}
-                disabled={busy}
-              >
-                Re-open to edit
-              </Button>
-            </>
+          {boq.status === "sr_approved" && isReviewer && (
+            <Button onClick={() => setDispatchOpen(true)} disabled={busy}>
+              Send to client
+            </Button>
+          )}
+
+          {boq.status === "sr_approved" && !isReviewer && (
+            <p className="text-sm text-muted-foreground">
+              Approved — a Senior Architect will send it to the client.
+            </p>
           )}
         </div>
       </CardContent>
 
-      {/* Dispatch dialog */}
+      {/* Send-to-client dialog */}
       <DispatchDialog
         open={dispatchOpen}
         onOpenChange={setDispatchOpen}
@@ -170,12 +212,11 @@ export function BoqWorkflow({
         onDone={() => router.refresh()}
       />
 
-      {/* Return-to-draft dialog */}
-      <ReturnDialog
-        open={returnOpen}
-        onOpenChange={setReturnOpen}
+      {/* Sr request-revision dialog */}
+      <RevisionDialog
+        open={revisionOpen}
+        onOpenChange={setRevisionOpen}
         boqId={boq.id}
-        reopen={boq.status === "revision_required"}
         onDone={() => router.refresh()}
       />
     </Card>
@@ -185,14 +226,18 @@ export function BoqWorkflow({
 function describe(status: BoqStatus): string {
   switch (status) {
     case "draft":
-      return "Build the BOQ, then submit it for internal review.";
-    case "internal_review":
-      return "Under internal review by a Senior Architect.";
-    case "client_dispatched":
-      return "Shared with the client for approval.";
+      return "Build the BOQ, then submit it for review.";
+    case "pending_sr_review":
+      return "Awaiting review by a Senior Architect.";
     case "revision_required":
-      return "The client asked for changes.";
-    case "finalized":
+      return "Sent back for changes. Edit, then resubmit for review.";
+    case "sr_approved":
+      return "Internally approved — ready to send to the client.";
+    case "client_review":
+      return "Shared with the client for approval.";
+    case "client_revision":
+      return "The client asked for changes. Edit, then resubmit for review.";
+    case "client_approved":
       return "Approved and locked.";
   }
 }
@@ -240,7 +285,7 @@ function DispatchDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogHeader
-        title="Dispatch BOQ to client"
+        title="Send BOQ to client"
         description="The client receives an email with a link to review, approve, or request changes."
       />
       {error && (
@@ -303,7 +348,7 @@ function DispatchDialog({
             Cancel
           </Button>
           <Button type="submit" disabled={busy || !name || !email}>
-            {busy ? "Dispatching…" : "Dispatch"}
+            {busy ? "Sending…" : "Send to client"}
           </Button>
         </DialogFooter>
       </form>
@@ -311,17 +356,15 @@ function DispatchDialog({
   );
 }
 
-function ReturnDialog({
+function RevisionDialog({
   open,
   onOpenChange,
   boqId,
-  reopen,
   onDone,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   boqId: string;
-  reopen: boolean;
   onDone: () => void;
 }) {
   const [note, setNote] = useState("");
@@ -332,7 +375,7 @@ function ReturnDialog({
     e.preventDefault();
     setError(null);
     setBusy(true);
-    const res = await returnBoqToDraftAction({ boq_id: boqId, note });
+    const res = await requestBoqRevisionAction({ boq_id: boqId, note });
     if (!res.ok) {
       setBusy(false);
       setError(res.error);
@@ -345,8 +388,8 @@ function ReturnDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogHeader
-        title={reopen ? "Re-open for editing" : "Send back for changes"}
-        description="The BOQ returns to draft. Your note is recorded and sent to the author."
+        title="Request a revision"
+        description="The BOQ goes back to the author for changes. Your note is recorded and sent to them."
       />
       {error && (
         <Alert variant="destructive" className="mb-4">
@@ -375,7 +418,7 @@ function ReturnDialog({
             Cancel
           </Button>
           <Button type="submit" disabled={busy || note.trim().length < 3}>
-            {busy ? "Saving…" : reopen ? "Re-open" : "Send back"}
+            {busy ? "Saving…" : "Request revision"}
           </Button>
         </DialogFooter>
       </form>

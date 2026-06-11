@@ -16,6 +16,20 @@ export interface Profile {
   updated_at: string;
 }
 
+// Single org record (one row). Bootstrapped by the first-run setup wizard via
+// the service-role client; edited afterwards on the Admin-only Settings page.
+export interface OrganizationSettings {
+  id: string;
+  org_name: string;
+  org_logo_url: string | null;
+  default_currency: string;
+  address: string | null;
+  phone: string | null;
+  email: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Project {
   id: string;
   project_code: string | null;
@@ -63,6 +77,8 @@ export interface Boq {
   project_id: string;
   boq_number: string | null;
   title: string;
+  boq_type: string;
+  boq_mode: string;
   description: string | null;
   status: string;
   created_by: string;
@@ -201,6 +217,34 @@ export interface Notification {
   reference_type: string | null;
   is_read: boolean;
   email_sent: boolean;
+  created_at: string;
+}
+
+// One row per BOQ status transition (workflow timeline, shown in the approval
+// panel — Change 8). Written by recordApproval(); see lib/audit.ts.
+export interface ApprovalHistory {
+  id: string;
+  boq_id: string;
+  action: string;
+  performed_by: string | null;
+  performed_by_name: string | null;
+  notes: string | null;
+  version_number: number | null;
+  from_status: string | null;
+  to_status: string | null;
+  created_at: string;
+}
+
+// Org-wide audit feed (Activity page, Admin only — §11). Written by logActivity().
+export interface ActivityLog {
+  id: string;
+  action: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  performed_by: string | null;
+  performed_by_name: string | null;
+  details: string | null;
+  project_id: string | null;
   created_at: string;
 }
 

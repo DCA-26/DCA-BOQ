@@ -1,4 +1,6 @@
 import Link from "next/link";
+import type { LucideIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 // =============================================================================
 // Shared, server-safe presentational pieces for the role dashboards (Step 15).
@@ -7,26 +9,98 @@ import Link from "next/link";
 // library) to keep the bundle lean.
 // =============================================================================
 
+// Accent tones for KPI cards. Each pairs a tinted icon chip with a value
+// colour; tints use /10 opacity so they read on both light and dark surfaces.
+export type KpiTone =
+  | "neutral"
+  | "primary"
+  | "info"
+  | "success"
+  | "warning"
+  | "danger"
+  | "violet";
+
+const TONE_CHIP: Record<KpiTone, string> = {
+  neutral: "bg-muted text-muted-foreground",
+  primary: "bg-primary/10 text-primary",
+  info: "bg-blue-500/10 text-blue-600 dark:bg-blue-400/15 dark:text-blue-400",
+  success:
+    "bg-emerald-500/10 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-400",
+  warning:
+    "bg-amber-500/10 text-amber-600 dark:bg-amber-400/15 dark:text-amber-400",
+  danger: "bg-red-500/10 text-red-600 dark:bg-red-400/15 dark:text-red-400",
+  violet:
+    "bg-violet-500/10 text-violet-600 dark:bg-violet-400/15 dark:text-violet-400",
+};
+
+const TONE_VALUE: Record<KpiTone, string> = {
+  neutral: "text-foreground",
+  primary: "text-foreground",
+  info: "text-foreground",
+  success: "text-emerald-600 dark:text-emerald-400",
+  warning: "text-amber-600 dark:text-amber-400",
+  danger: "text-red-600 dark:text-red-400",
+  violet: "text-foreground",
+};
+
 export function StatCard({
   label,
   value,
   hint,
   href,
+  icon: Icon,
+  tone = "neutral",
+  emphasizeValue = false,
 }: {
   label: string;
   value: string | number;
   hint?: string;
   href?: string;
+  icon?: LucideIcon;
+  tone?: KpiTone;
+  /** Colour the number with the tone (use for counts that demand attention). */
+  emphasizeValue?: boolean;
 }) {
   const body = (
-    <div className="rounded-lg border bg-card p-4 transition-colors hover:bg-accent/40">
-      <div className="text-2xl font-bold tabular-nums">{value}</div>
-      <div className="mt-0.5 text-sm font-medium">{label}</div>
-      {hint && <div className="mt-1 text-xs text-muted-foreground">{hint}</div>}
+    <div
+      className={cn(
+        "h-full rounded-xl border bg-card p-4 shadow-sm transition-all sm:p-5",
+        href && "hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md",
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            {label}
+          </p>
+          <p
+            className={cn(
+              "mt-1.5 text-2xl font-bold tabular-nums tracking-tight sm:text-3xl",
+              emphasizeValue ? TONE_VALUE[tone] : TONE_VALUE.neutral,
+            )}
+          >
+            {value}
+          </p>
+          {hint && (
+            <p className="mt-1 truncate text-xs text-muted-foreground">{hint}</p>
+          )}
+        </div>
+        {Icon && (
+          <span
+            className={cn(
+              "shrink-0 rounded-lg p-2 sm:p-2.5",
+              TONE_CHIP[tone],
+            )}
+            aria-hidden
+          >
+            <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
+          </span>
+        )}
+      </div>
     </div>
   );
   return href ? (
-    <Link href={href} className="block">
+    <Link href={href} className="block h-full">
       {body}
     </Link>
   ) : (
@@ -41,7 +115,8 @@ export type BarSegment = {
 };
 
 // A stacked horizontal bar with a legend — the dependency-free stand-in for the
-// "BOQ status pie chart" (CLAUDE.md §9 admin dashboard).
+// "BOQ status pie chart" (CLAUDE.md §9 admin dashboard). Segments grow with
+// their share but keep a minimum sliver so small counts stay visible.
 export function StatusBar({ segments }: { segments: BarSegment[] }) {
   const total = segments.reduce((s, x) => s + x.count, 0);
 
@@ -52,25 +127,25 @@ export function StatusBar({ segments }: { segments: BarSegment[] }) {
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
+    <div className="space-y-4">
+      <div className="flex h-3 w-full gap-px overflow-hidden rounded-full bg-muted">
         {segments
           .filter((s) => s.count > 0)
           .map((s) => (
             <div
               key={s.label}
-              className={s.className}
-              style={{ width: `${(s.count / total) * 100}%` }}
+              className={cn("min-w-[6px] first:rounded-l-full last:rounded-r-full", s.className)}
+              style={{ flexGrow: s.count }}
               title={`${s.label}: ${s.count}`}
             />
           ))}
       </div>
-      <ul className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+      <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5 sm:grid-cols-3">
         {segments.map((s) => (
           <li key={s.label} className="flex items-center gap-2 text-xs">
-            <span className={`h-2.5 w-2.5 rounded-sm ${s.className}`} />
-            <span className="text-muted-foreground">{s.label}</span>
-            <span className="ml-auto font-medium tabular-nums">{s.count}</span>
+            <span className={cn("h-2.5 w-2.5 shrink-0 rounded-sm", s.className)} />
+            <span className="truncate text-muted-foreground">{s.label}</span>
+            <span className="ml-auto font-semibold tabular-nums">{s.count}</span>
           </li>
         ))}
       </ul>
@@ -80,7 +155,9 @@ export function StatusBar({ segments }: { segments: BarSegment[] }) {
 
 export function EmptyHint({ children }: { children: React.ReactNode }) {
   return (
-    <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>
+    <div className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
+      {children}
+    </div>
   );
 }
 

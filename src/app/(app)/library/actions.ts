@@ -7,6 +7,8 @@ import {
   createLibraryItemSchema,
   updateLibraryItemSchema,
   setLibraryItemActiveSchema,
+  importLibraryItemSchema,
+  MAX_IMPORT_ROWS,
 } from "@/lib/validations/library";
 
 // Result shape returned to client components. Never leak SQL/stack traces —
@@ -83,6 +85,66 @@ export async function updateLibraryItemAction(
 
   revalidatePath("/library");
   return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// BULK IMPORT (Excel / CSV) — Admin + Sr only, re-checked here; RLS is the real
+// boundary. Each row is validated server-side with the SAME schema as the form
+// (defence-in-depth — the client pre-validates for preview, but we never trust
+// it). Rows that fail validation are reported back by index; the rest insert in
+// a single statement so item_code generation + the unique constraint apply per
+// row. item_code is auto-assigned by the DB trigger; new items start active.
+// ---------------------------------------------------------------------------
+export type BulkImportResult =
+  | { ok: false; error: string }
+  | { ok: true; inserted: number; failed: { row: number; error: string }[] };
+
+export async function bulkImportLibraryItemsAction(
+  input: unknown,
+): Promise<BulkImportResult> {
+  await requireRole([...CAN_MANAGE]);
+
+  if (!Array.isArray(input)) {
+    return { ok: false, error: "Invalid import data." };
+  }
+  if (input.length === 0) {
+    return { ok: false, error: "No rows to import." };
+  }
+  if (input.length > MAX_IMPORT_ROWS) {
+    return {
+      ok: false,
+      error: `Too many rows. Import up to ${MAX_IMPORT_ROWS} at a time.`,
+    };
+  }
+
+  const valid: Record<string, unknown>[] = [];
+  const failed: { row: number; error: string }[] = [];
+
+  input.forEach((raw, i) => {
+    const parsed = importLibraryItemSchema.safeParse(raw);
+    if (parsed.success) {
+      valid.push({ ...parsed.data, is_active: true });
+    } else {
+      // 1-based position within the submitted set; the client maps this back to
+      // the original spreadsheet row for the user.
+      failed.push({
+        row: i + 1,
+        error: parsed.error.issues[0]?.message ?? "Invalid row.",
+      });
+    }
+  });
+
+  if (valid.length === 0) {
+    return { ok: true, inserted: 0, failed };
+  }
+
+  const supabase = createClient();
+  const { error } = await supabase.from("material_library").insert(valid);
+
+  if (error) return { ok: false, error: friendly(error.message) };
+
+  revalidatePath("/library");
+  return { ok: true, inserted: valid.length, failed };
 }
 
 // ---------------------------------------------------------------------------

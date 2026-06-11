@@ -1,13 +1,8 @@
-# RBAC.md — Roles & Permissions
+# RBAC.md — Roles & Permissions (Final)
 
-Enforcement is layered: RLS at the database (the real boundary) + server-side re-checks on every mutation + frontend guards (convenience only).
-
----
-
-## User management has two levels
-
-1. **System level — Admin only.** Creates and deactivates ALL accounts of every role. The only place accounts are born.
-2. **Project level — Sr. Architect.** Assigns *existing* Jr. Architects to owned projects via `project_team`. Never creates accounts.
+## User management — two levels
+1. **System level — Admin only.** Creates/deactivates ALL accounts.
+2. **Project level — Sr. Architect.** Assigns existing Jr. Architects to own projects.
 
 ---
 
@@ -15,51 +10,49 @@ Enforcement is layered: RLS at the database (the real boundary) + server-side re
 
 | Capability | Admin | Sr. Architect | Jr. Architect | Client | Contractor |
 |---|---|---|---|---|---|
-| Create/deactivate user accounts | ✅ | ❌ | ❌ | ❌ | ❌ |
+| First-run setup | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Manage org settings | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Create/deactivate users | ✅ | ❌ | ❌ | ❌ | ❌ |
+| View activity log | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Create project | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Assign team to project | ✅ | ✅ (own) | ❌ | ❌ | ❌ |
+| Change project status | ✅ | ✅ (own) | ❌ | ❌ | ❌ |
+| Manage project team | ✅ (Sr+Jr) | ✅ (Jr only, own) | ❌ | ❌ | ❌ |
 | Manage material library | ✅ | ✅ | ❌ (view) | ❌ | ❌ |
-| Create BOQ | ✅ | ✅ | ✅ (assigned) | ❌ | ❌ |
-| Edit BOQ sections/items | ✅ | ✅ | ✅ (draft) | ❌ | ❌ |
-| Edit architect_rate | ✅ | ✅ | ✅ (draft) | ❌ | ❌ |
+| Create BOQ | ✅ | ✅ (assigned) | ✅ (assigned) | ❌ | ❌ |
+| Edit BOQ (draft/revision) | ✅ | ✅ (assigned) | ✅ (assigned) | ❌ | ❌ |
+| Edit BOQ (pending_sr_review) | ✅ | ✅ (assigned) | ❌ | ❌ | ❌ |
+| Submit BOQ for review | ✅ | ❌ | ✅ | ❌ | ❌ |
+| Approve/reject BOQ (Sr) | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Dispatch to client | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Approve/revise (Client) | ❌ | ❌ | ❌ | ✅ | ❌ |
 | See architect_rate | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Submit BOQ for review | ❌ | ❌ | ✅ | ❌ | ❌ |
-| Review/approve/reject BOQ | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Dispatch BOQ to client | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Approve / request revision | ❌ | ❌ | ❌ | ✅ | ❌ |
-| View version history | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Use BOQ aggregator | ✅ | ✅ | ✅ | ❌ | ❌ |
-| Create tender | ✅ | ✅ | ✅ (finalized) | ❌ | ❌ |
-| Invite contractors | ✅ | ✅ | ✅ | ❌ | ❌ |
-| View tender (item/unit/qty) | ✅ | ✅ | ✅ | ❌ | ✅ (invited) |
+| Create tender | ✅ | ✅ | ✅ (approved) | ❌ | ❌ |
 | Submit bid | ❌ | ❌ | ❌ | ❌ | ✅ |
-| See own bid rates | ✅ | ✅ | ❌ | ❌ | ✅ |
-| See other contractors' bids | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Request rate negotiation | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Request negotiation | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Accept/decline negotiation | ✅ | ✅ | ❌ | ❌ | ❌ |
 | View comparison matrix | ✅ | ✅ | ❌ | ❌ | ❌ |
 | Award L1 | ✅ | ✅ | ❌ | ❌ | ❌ |
-| View audit log | ✅ | ✅ (own projects) | ❌ | ❌ | ❌ |
 
 ---
 
-## Field-level masking (critical)
+## Field-level masking
 
 | Field | Contractor | Jr. Architect | Client | Sr./Admin |
 |---|---|---|---|---|
-| `architect_rate` | hidden | visible | visible | visible |
-| `amount`, `gst_amount`, totals | hidden | visible | visible | visible |
-| own `quoted_rate` | visible | hidden | n/a | visible |
-| other contractors' `quoted_rate` | hidden | hidden | n/a | visible |
+| architect_rate | hidden | visible | visible | visible |
+| amounts, GST, totals | hidden | visible | visible | visible |
+| own quoted_rate | visible | hidden | n/a | visible |
+| others' quoted_rate | hidden | hidden | n/a | visible |
 
-Hidden = absent from the API/view payload, not merely hidden in the UI.
+Hidden = absent from API payload.
 
 ---
 
 ## Access scoping
 
-- **Sr. Architect:** projects where `sr_architect_id = self`.
-- **Jr. Architect:** projects where a `project_team` row matches `self`.
-- **Client:** BOQs where `project.client_email = self.email`, status `client_dispatched`/`finalized`.
-- **Contractor:** tenders where a `tender_invitations` row matches `self`.
 - **Admin:** everything.
+- **Sr. Architect:** projects where sr_architect_id = self.
+- **Jr. Architect:** projects where project_team has self with status = active.
+- **Client:** projects where client_id = self; BOQs in client_review/client_approved only.
+- **Contractor:** tenders where tender_invitations has self. Dashboard + notifications only.

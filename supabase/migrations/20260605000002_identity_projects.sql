@@ -204,10 +204,20 @@ grant execute on function public.has_project_access(uuid), public.owns_project(u
 -- ---- projects RLS ----------------------------------------------------------
 alter table public.projects enable row level security;
 
+-- NOTE: this references the row's OWN columns directly instead of calling
+-- has_project_access(id) (which self-queries public.projects). When an INSERT/
+-- UPDATE carries a RETURNING clause, Postgres re-applies this SELECT policy to
+-- the new row; a self-query can't see the not-yet-visible row and would falsely
+-- reject the statement with 42501. Direct column refs evaluate correctly.
 create policy projects_select on public.projects
   for select to authenticated
   using (
-    public.has_project_access(id)
+    public.is_admin()
+    or sr_architect_id = auth.uid()
+    or exists (
+      select 1 from public.project_team t
+      where t.project_id = projects.id and t.user_id = auth.uid()
+    )
     or (client_email is not null and lower(client_email) = lower(public.my_email()))
   );
 

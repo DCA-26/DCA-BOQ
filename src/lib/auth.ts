@@ -43,9 +43,18 @@ export async function requireAuth(): Promise<AuthContext> {
   if (!user) redirect("/login");
 
   const profile = await getProfile();
-  // No profile row => orphaned auth user (shouldn't happen; accounts are created
-  // with a profile). Sign them out cleanly.
-  if (!profile) redirect("/auth/signout?reason=no_profile");
+  // No profile row. Two cases (CLAUDE.md §4):
+  //   • org not yet configured → this is the first-run; let them run the setup
+  //     wizard and become the founding Admin.
+  //   • org already exists      → an account-less sign-in; show "Access Pending"
+  //     (an Admin must add them before they can enter).
+  if (!profile) {
+    const supabase = createClient();
+    const { count } = await supabase
+      .from("organization_settings")
+      .select("id", { count: "exact", head: true });
+    redirect((count ?? 0) > 0 ? "/access-pending" : "/setup");
+  }
   if (!profile.is_active) redirect("/auth/signout?reason=deactivated");
 
   return { userId: user.id, profile };

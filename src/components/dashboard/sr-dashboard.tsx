@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FolderKanban, FileClock, IndianRupee, Scale } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { formatDate, formatINR } from "@/lib/format";
 import {
@@ -51,7 +52,7 @@ export async function SrDashboard() {
         .select(
           "id, boq_number, title, grand_total, updated_at, project:projects!project_id(name)",
         )
-        .eq("status", "internal_review")
+        .eq("status", "pending_sr_review")
         .order("updated_at", { ascending: false }),
       supabase
         .from("tenders")
@@ -73,12 +74,41 @@ export async function SrDashboard() {
         new Date(t.submission_deadline).getTime() <= Date.now()),
   );
 
+  // Combined value of everything sitting in the review queue — what's at stake.
+  const pendingValue = pending.reduce((s, b) => s + (b.grand_total ?? 0), 0);
+
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-3 gap-3">
-        <StatCard label="Projects" value={projectCount ?? 0} href="/projects" />
-        <StatCard label="Pending review" value={pending.length} />
-        <StatCard label="Awaiting evaluation" value={awaiting.length} />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        <StatCard
+          label="Projects"
+          value={projectCount ?? 0}
+          href="/projects"
+          icon={FolderKanban}
+          tone="info"
+        />
+        <StatCard
+          label="Pending review"
+          value={pending.length}
+          hint={pending.length > 0 ? "Awaiting your action" : "Queue is clear"}
+          icon={FileClock}
+          tone={pending.length > 0 ? "warning" : "success"}
+          emphasizeValue={pending.length > 0}
+        />
+        <StatCard
+          label="Value in review"
+          value={formatINR(pendingValue)}
+          hint={`Across ${pending.length} BOQ${pending.length === 1 ? "" : "s"}`}
+          icon={IndianRupee}
+          tone="primary"
+        />
+        <StatCard
+          label="Awaiting evaluation"
+          value={awaiting.length}
+          hint="Tenders ready to compare"
+          icon={Scale}
+          tone="violet"
+        />
       </div>
 
       <Card>

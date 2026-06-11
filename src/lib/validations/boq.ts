@@ -28,23 +28,65 @@ export function isAreaSection(type: string | null | undefined): boolean {
   return !!type && (AREA_SECTION_TYPES as readonly string[]).includes(type);
 }
 
-// BOQ workflow statuses (boq_status enum, migration 1). Editor is draft-only in
-// Step 6; the full state machine lands in Step 7.
+// BOQ workflow statuses — the 7-state machine (CLAUDE.md §9). Listed in lifecycle
+// order. `sr_approved` is the explicit intermediate between Sr approval and the
+// separate dispatch-to-client step; `client_revision` is the client's change
+// request, distinct from the Sr's `revision_required`.
 export const BOQ_STATUSES = [
   "draft",
-  "internal_review",
-  "client_dispatched",
+  "pending_sr_review",
   "revision_required",
-  "finalized",
+  "sr_approved",
+  "client_review",
+  "client_revision",
+  "client_approved",
 ] as const;
 export type BoqStatus = (typeof BOQ_STATUSES)[number];
 
 export const BOQ_STATUS_LABELS: Record<BoqStatus, string> = {
   draft: "Draft",
-  internal_review: "Internal review",
-  client_dispatched: "With client",
+  pending_sr_review: "Pending review",
   revision_required: "Revision required",
-  finalized: "Finalized",
+  sr_approved: "Approved (internal)",
+  client_review: "With client",
+  client_revision: "Client revision",
+  client_approved: "Approved",
+};
+
+// BOQ classification (CLAUDE.md §6, §7). boq_type is required at creation;
+// boq_mode defaults to "detailed". Both back the boq_type/boq_mode DB enums.
+export const BOQ_TYPES = [
+  "civil",
+  "electrical",
+  "plumbing",
+  "interior",
+  "hvac",
+  "fire_safety",
+  "finishing",
+  "landscaping",
+  "other",
+] as const;
+export type BoqType = (typeof BOQ_TYPES)[number];
+
+export const BOQ_TYPE_LABELS: Record<BoqType, string> = {
+  civil: "Civil",
+  electrical: "Electrical",
+  plumbing: "Plumbing",
+  interior: "Interior",
+  hvac: "HVAC",
+  fire_safety: "Fire Safety",
+  finishing: "Finishing",
+  landscaping: "Landscaping",
+  other: "Other",
+};
+
+export const BOQ_MODES = ["detailed", "lump_sum", "schedule_of_rates"] as const;
+export type BoqMode = (typeof BOQ_MODES)[number];
+
+export const BOQ_MODE_LABELS: Record<BoqMode, string> = {
+  detailed: "Detailed",
+  lump_sum: "Lump Sum",
+  schedule_of_rates: "Schedule of Rates",
 };
 
 // Allowed GST slabs (boq_items.gst_percent CHECK).
@@ -59,12 +101,16 @@ export const COMMON_UNITS = [
 // ---------------------------------------------------------------------------
 // Reusable field schemas
 // ---------------------------------------------------------------------------
+// Backs nullable text columns (TS `string | null`). Must accept null as well as
+// undefined: the BOQ editor sends item_code/etc. as `null` for items without one
+// (e.g. manually-added rows), and a string-only `.optional()` would reject the
+// whole save batch with "Expected string, received null".
 const optionalText = (max: number) =>
   z
     .string()
     .trim()
     .max(max, "Too long")
-    .optional()
+    .nullish()
     .transform((v) => (v && v.length > 0 ? v : null));
 
 const sectionTypeSchema = z.enum(SECTION_TYPES, {
@@ -130,6 +176,10 @@ const optionalEmail = z
 export const createBoqSchema = z.object({
   project_id: z.string().uuid("Select a project"),
   title: z.string().trim().min(2, "Title is required").max(200, "Too long"),
+  boq_type: z.enum(BOQ_TYPES, {
+    errorMap: () => ({ message: "Select a BOQ type" }),
+  }),
+  boq_mode: z.enum(BOQ_MODES).default("detailed"),
   description: optionalText(2000),
 });
 export type CreateBoqInput = z.infer<typeof createBoqSchema>;
@@ -231,14 +281,15 @@ export const saveBoqSchema = z.object({
 export type SaveBoqInput = z.infer<typeof saveBoqSchema>;
 
 // ---------------------------------------------------------------------------
-// Workflow transitions (Step 7). The status state machine (CLAUDE.md §7):
-//   jr/sr/admin: draft → internal_review        (submit; writes version v1+)
-//   sr/admin:    internal_review → client_dispatched   (approve & dispatch)
-//                revision_required → client_dispatched  (re-dispatch after edits)
-//                internal_review → draft        (reject; revision_count++)
-//                revision_required → draft       (re-open to edit)
-// Client transitions (approve / request revision) live in the client portal (Step 8).
-// Server actions re-check role AND the exact source status before transitioning.
+// Workflow transitions — the internal half of the 7-state machine (CLAUDE.md §9):
+//   jr/sr/admin: draft → pending_sr_review                       (submit; v1+)
+//                revision_required|client_revision → pending_sr_review (resubmit)
+//   sr/admin:    pending_sr_review → sr_approved                 (approve)
+//                pending_sr_review → revision_required            (request revision)
+//                sr_approved → client_review                      (send to client)
+// Client transitions (approve → client_approved / request revision → client_revision)
+// live in the client portal. Server actions re-check role AND the exact source
+// status before transitioning.
 // ---------------------------------------------------------------------------
 
 // A required email for dispatch (the client must be addressable).
@@ -253,10 +304,18 @@ const requiredEmail = z
     "Enter a valid client email",
   );
 
+// Submit (draft) and resubmit (revision_required|client_revision) both target
+// pending_sr_review — same payload.
 export const submitBoqSchema = z.object({
   boq_id: z.string().uuid("Invalid BOQ id"),
 });
 export type SubmitBoqInput = z.infer<typeof submitBoqSchema>;
+
+// Sr/Admin approve: pending_sr_review → sr_approved. No payload beyond the id.
+export const srApproveBoqSchema = z.object({
+  boq_id: z.string().uuid("Invalid BOQ id"),
+});
+export type SrApproveBoqInput = z.infer<typeof srApproveBoqSchema>;
 
 export const dispatchBoqSchema = z.object({
   boq_id: z.string().uuid("Invalid BOQ id"),
@@ -267,21 +326,21 @@ export const dispatchBoqSchema = z.object({
 });
 export type DispatchBoqInput = z.infer<typeof dispatchBoqSchema>;
 
-// Reject (from internal_review) or re-open (from revision_required). A note is
-// always required so the Jr/team know why it came back.
-export const returnBoqSchema = z.object({
+// Sr/Admin request a revision: pending_sr_review → revision_required. A note is
+// always required so the Jr knows what to change before resubmitting.
+export const requestBoqRevisionSchema = z.object({
   boq_id: z.string().uuid("Invalid BOQ id"),
   note: z.string().trim().min(3, "Add a short note explaining the change").max(2000, "Too long"),
 });
-export type ReturnBoqInput = z.infer<typeof returnBoqSchema>;
+export type RequestBoqRevisionInput = z.infer<typeof requestBoqRevisionSchema>;
 
 // ---------------------------------------------------------------------------
-// Client portal transitions (Step 8). The email-matched client acts on their
-// own dispatched BOQ (CLAUDE.md §3, §7):
-//   client: client_dispatched → finalized            (approve)
-//   client: client_dispatched → revision_required     (request revision)
-// RLS `boqs_update_client` (migration 4) is the real boundary; the server action
-// re-checks role === 'client' AND the exact source status (client_dispatched).
+// Client portal transitions. The email-matched client acts on their own BOQ
+// while it is with them for review (CLAUDE.md §3, §9):
+//   client: client_review → client_approved          (approve)
+//   client: client_review → client_revision           (request revision)
+// RLS `boqs_update_client` is the real boundary; the server action re-checks
+// role === 'client' AND the exact source status (client_review).
 // ---------------------------------------------------------------------------
 export const approveBoqSchema = z.object({
   boq_id: z.string().uuid("Invalid BOQ id"),

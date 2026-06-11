@@ -71,7 +71,7 @@ export function ClientBoqView({
   const [error, setError] = useState<string | null>(null);
   const [approveOpen, setApproveOpen] = useState(false);
 
-  const awaitingClient = boq.status === "client_dispatched";
+  const awaitingClient = boq.status === "client_review";
 
   // Items grouped under their section, both in display order.
   const grouped = useMemo(() => {
@@ -149,16 +149,16 @@ export function ClientBoqView({
       )}
 
       {/* Status banners */}
-      {boq.status === "finalized" && (
+      {boq.status === "client_approved" && (
         <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
           <div className="font-medium">You approved this BOQ. Thank you.</div>
           <p className="mt-1">
-            It is now finalized. No further action is needed from you.
+            It is now approved and locked. No further action is needed from you.
           </p>
         </div>
       )}
 
-      {boq.status === "revision_required" && (
+      {boq.status === "client_revision" && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           <div className="font-medium">You requested changes.</div>
           <p className="mt-1">
@@ -331,7 +331,7 @@ export function ClientBoqView({
       <Dialog open={approveOpen} onOpenChange={setApproveOpen}>
         <DialogHeader
           title="Approve this BOQ?"
-          description="Once approved, the BOQ is finalized and locked. This can't be undone."
+          description="Once approved, the BOQ is locked. This can't be undone."
         />
         <p className="text-sm text-muted-foreground">
           Grand total:{" "}
@@ -359,19 +359,30 @@ export function ClientBoqView({
 function StatusPill({ status }: { status: BoqStatus }) {
   const map: Record<BoqStatus, { label: string; cls: string }> = {
     draft: { label: "Draft", cls: "bg-muted text-muted-foreground" },
-    internal_review: {
+    pending_sr_review: {
       label: "In review",
       cls: "bg-muted text-muted-foreground",
     },
-    client_dispatched: {
+    revision_required: {
+      label: "In review",
+      cls: "bg-muted text-muted-foreground",
+    },
+    sr_approved: {
+      label: "In review",
+      cls: "bg-muted text-muted-foreground",
+    },
+    client_review: {
       label: "Awaiting your review",
       cls: "bg-blue-100 text-blue-800",
     },
-    revision_required: {
+    client_revision: {
       label: "Changes requested",
       cls: "bg-amber-100 text-amber-900",
     },
-    finalized: { label: "Approved", cls: "bg-emerald-100 text-emerald-900" },
+    client_approved: {
+      label: "Approved",
+      cls: "bg-emerald-100 text-emerald-900",
+    },
   };
   const { label, cls } = map[status];
   return (

@@ -132,11 +132,11 @@ export default async function TendersPage() {
     .order("updated_at", { ascending: false });
   const tenders = (data as TenderRow[] | null) ?? [];
 
-  // Finalized BOQs the user can raise a tender from (RLS-scoped).
+  // Client-approved BOQs the user can raise a tender from (RLS-scoped).
   const { data: boqData } = await supabase
     .from("boqs")
     .select("id, title, boq_number, project:projects!project_id(name)")
-    .eq("status", "finalized")
+    .eq("status", "client_approved")
     .order("updated_at", { ascending: false });
   const finalizedBoqs = (
     (boqData as
@@ -155,7 +155,7 @@ export default async function TendersPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Tenders</h1>
           <p className="text-muted-foreground">
-            Raise tenders from finalized BOQs and manage bidding.
+            Raise tenders from client-approved BOQs and manage bidding.
           </p>
         </div>
         <TenderCreateDialog boqs={finalizedBoqs} />
@@ -172,7 +172,7 @@ export default async function TendersPage() {
       {tenders.length === 0 && !error ? (
         <Card>
           <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            No tenders yet. Click “New tender” to raise one from a finalized BOQ.
+            No tenders yet. Click “New tender” to raise one from a client-approved BOQ.
           </CardContent>
         </Card>
       ) : (

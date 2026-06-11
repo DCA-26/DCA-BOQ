@@ -1,6 +1,7 @@
 import Link from "next/link";
+import { FolderKanban, FileSpreadsheet, Gavel, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatINR } from "@/lib/format";
 import { BOQ_STATUS_LABELS, type BoqStatus } from "@/lib/validations/boq";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -21,18 +22,22 @@ import { StatCard, StatusBar, EmptyHint, type BarSegment } from "./ui";
 
 const BOQ_BAR_CLASS: Record<BoqStatus, string> = {
   draft: "bg-slate-300",
-  internal_review: "bg-blue-400",
-  client_dispatched: "bg-amber-400",
+  pending_sr_review: "bg-blue-400",
   revision_required: "bg-orange-400",
-  finalized: "bg-emerald-500",
+  sr_approved: "bg-violet-400",
+  client_review: "bg-amber-400",
+  client_revision: "bg-red-400",
+  client_approved: "bg-emerald-500",
 };
 
 const BOQ_BADGE: Record<BoqStatus, "default" | "secondary" | "success" | "muted" | "destructive"> = {
   draft: "muted",
-  internal_review: "secondary",
-  client_dispatched: "default",
+  pending_sr_review: "secondary",
   revision_required: "destructive",
-  finalized: "success",
+  sr_approved: "default",
+  client_review: "default",
+  client_revision: "destructive",
+  client_approved: "success",
 };
 
 export async function AdminDashboard() {
@@ -63,7 +68,7 @@ export async function AdminDashboard() {
       .from("tenders")
       .select("id", { count: "exact", head: true })
       .eq("status", "published"),
-    supabase.from("boqs").select("status"),
+    supabase.from("boqs").select("status, grand_total"),
     supabase
       .from("boqs")
       .select("id, boq_number, title, status, updated_at")
@@ -73,13 +78,19 @@ export async function AdminDashboard() {
 
   const statusCounts: Record<BoqStatus, number> = {
     draft: 0,
-    internal_review: 0,
-    client_dispatched: 0,
+    pending_sr_review: 0,
     revision_required: 0,
-    finalized: 0,
+    sr_approved: 0,
+    client_review: 0,
+    client_revision: 0,
+    client_approved: 0,
   };
-  for (const r of (boqStatusRows as { status: BoqStatus }[] | null) ?? []) {
+  let approvedValue = 0;
+  for (const r of (boqStatusRows as
+    | { status: BoqStatus; grand_total: number }[]
+    | null) ?? []) {
     if (r.status in statusCounts) statusCounts[r.status] += 1;
+    if (r.status === "client_approved") approvedValue += r.grand_total ?? 0;
   }
   const boqTotal = Object.values(statusCounts).reduce((a, b) => a + b, 0);
 
@@ -98,25 +109,38 @@ export async function AdminDashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
         <StatCard
           label="Projects"
           value={projectCount ?? 0}
           hint={`${activeProjects ?? 0} active`}
           href="/projects"
+          icon={FolderKanban}
+          tone="info"
         />
-        <StatCard label="BOQs" value={boqTotal} hint={`${statusCounts.finalized} finalized`} href="/boqs" />
+        <StatCard
+          label="BOQs"
+          value={boqTotal}
+          hint={`${statusCounts.client_approved} approved · ${formatINR(approvedValue)}`}
+          href="/boqs"
+          icon={FileSpreadsheet}
+          tone="primary"
+        />
         <StatCard
           label="Tenders"
           value={tenderCount ?? 0}
           hint={`${publishedTenders ?? 0} published`}
           href="/tenders"
+          icon={Gavel}
+          tone="violet"
         />
         <StatCard
           label="Users"
           value={userCount ?? 0}
           hint={`${activeUsers ?? 0} active`}
           href="/users"
+          icon={Users}
+          tone="success"
         />
       </div>
 

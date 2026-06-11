@@ -43,14 +43,14 @@ export const ROLE_ROUTES: Record<Role, string[]> = {
   ],
   sr_architect: [
     "/dashboard", "/projects", "/boqs", "/library", "/tenders",
-    "/aggregator", "/team", "/activity", "/notifications", "/settings",
+    "/aggregator", "/team", "/notifications",
   ],
   jr_architect: [
     "/dashboard", "/projects", "/boqs", "/library", "/tasks",
-    "/tenders", "/aggregator", "/notifications", "/settings",
+    "/tenders", "/aggregator", "/notifications",
   ],
-  client: ["/dashboard", "/boqs", "/notifications", "/settings"],
-  contractor: ["/dashboard", "/tenders", "/notifications", "/settings"],
+  client: ["/dashboard", "/boqs", "/notifications"],
+  contractor: ["/dashboard", "/tenders", "/notifications"],
 };
 
 // True if a role may access a given pathname (prefix match).

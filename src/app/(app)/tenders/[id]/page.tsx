@@ -95,7 +95,7 @@ export default async function TenderDetailPage({
 
     const { data: itemRows } = await supabase
       .from("boq_items_visible")
-      .select("id, item_name, unit, quantity, display_order")
+      .select("id, item_name, short_description, unit, quantity, display_order")
       .eq("boq_id", tender.boq_id)
       .order("display_order", { ascending: true });
     const items =
@@ -103,6 +103,7 @@ export default async function TenderDetailPage({
         | {
             id: string;
             item_name: string;
+            short_description: string | null;
             unit: string;
             quantity: number;
             display_order: number;
@@ -285,6 +286,7 @@ export default async function TenderDetailPage({
           items={items.map((it) => ({
             id: it.id,
             item_name: it.item_name,
+            short_description: it.short_description,
             unit: it.unit,
             quantity: it.quantity,
           }))}

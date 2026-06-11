@@ -62,7 +62,7 @@ const tenderFields = {
 };
 
 export const createTenderSchema = z.object({
-  boq_id: z.string().uuid("Select a finalized BOQ"),
+  boq_id: z.string().uuid("Select an approved BOQ"),
   ...tenderFields,
 });
 export type CreateTenderInput = z.infer<typeof createTenderSchema>;

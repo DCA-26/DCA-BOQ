@@ -18,6 +18,7 @@ import { Select } from "@/components/ui/select";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { LibraryFormDialog } from "@/components/library/library-form-dialog";
 import { LibraryActiveToggle } from "@/components/library/library-active-toggle";
+import { LibraryImportDialog } from "@/components/library/library-import-dialog";
 
 export const metadata = { title: "BOQ Library — DCA ERP" };
 
@@ -85,7 +86,12 @@ export default async function LibraryPage({
               : "Reusable materials and rates. View only."}
           </p>
         </div>
-        {canManage && <LibraryFormDialog mode="create" />}
+        {canManage && (
+          <div className="flex items-center gap-2">
+            <LibraryImportDialog />
+            <LibraryFormDialog mode="create" />
+          </div>
+        )}
       </div>
 
       {error && (

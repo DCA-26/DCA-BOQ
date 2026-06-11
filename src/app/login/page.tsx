@@ -8,7 +8,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
-export const metadata = { title: "Sign in — DCA ERP" };
+export const metadata = { title: "Sign in — BOQ Suite" };
 
 export default function LoginPage() {
   return (
@@ -16,10 +16,10 @@ export default function LoginPage() {
       <div className="w-full max-w-sm">
         <div className="mb-6 text-center">
           <h1 className="text-xl font-bold tracking-tight">
-            Design Consultant Architect
+            BOQ Suite
           </h1>
           <p className="text-sm text-muted-foreground">
-            BOQ &amp; Tender Management
+            Estimate. Tender. Award.
           </p>
         </div>
         <Card>
