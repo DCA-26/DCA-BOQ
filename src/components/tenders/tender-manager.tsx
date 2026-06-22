@@ -21,8 +21,11 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Dialog, DialogHeader, DialogFooter } from "@/components/ui/dialog";
+import { type TradeDomain } from "@/lib/validations/vendor";
+import { DomainChips, SpecBadges } from "@/components/vendors/domain-chips";
 import {
   inviteContractorsAction,
+  addVendorAction,
   removeInvitationAction,
   publishTenderAction,
   updateTenderAction,
@@ -44,6 +47,7 @@ export type ContractorOption = {
   full_name: string;
   email: string;
   company_name: string | null;
+  specializations: string[];
 };
 
 type ManagerTender = {
@@ -61,10 +65,12 @@ export function TenderManager({
   tender,
   invitations,
   contractors,
+  canAddVendor,
 }: {
   tender: ManagerTender;
   invitations: ManagerInvitation[];
   contractors: ContractorOption[];
+  canAddVendor: boolean;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -205,6 +211,7 @@ export function TenderManager({
         tenderId={tender.id}
         available={available}
         published={isPublished}
+        canAddVendor={canAddVendor}
         onDone={() => router.refresh()}
       />
       <PublishDialog
@@ -256,6 +263,7 @@ function InviteDialog({
   tenderId,
   available,
   published,
+  canAddVendor,
   onDone,
 }: {
   open: boolean;
@@ -263,11 +271,30 @@ function InviteDialog({
   tenderId: string;
   available: ContractorOption[];
   published: boolean;
+  canAddVendor: boolean;
   onDone: () => void;
 }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Existing-list filters.
+  const [query, setQuery] = useState("");
+  const [domainFilter, setDomainFilter] = useState<Set<string>>(new Set());
+
+  // "Add new vendor" subform.
+  const [addOpen, setAddOpen] = useState(false);
+  const [vName, setVName] = useState("");
+  const [vEmail, setVEmail] = useState("");
+  const [vCompany, setVCompany] = useState("");
+  const [vDomains, setVDomains] = useState<Set<string>>(new Set());
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [addedVendor, setAddedVendor] = useState<{
+    name: string;
+    tempPassword: string;
+  } | null>(null);
+  const [copied, setCopied] = useState(false);
 
   function toggle(id: string) {
     setSelected((prev) => {
@@ -277,6 +304,37 @@ function InviteDialog({
       return next;
     });
   }
+
+  function toggleDomainFilter(d: TradeDomain) {
+    setDomainFilter((prev) => {
+      const next = new Set(prev);
+      if (next.has(d)) next.delete(d);
+      else next.add(d);
+      return next;
+    });
+  }
+
+  function toggleVendorDomain(d: TradeDomain) {
+    setVDomains((prev) => {
+      const next = new Set(prev);
+      if (next.has(d)) next.delete(d);
+      else next.add(d);
+      return next;
+    });
+  }
+
+  const q = query.trim().toLowerCase();
+  const filtered = available.filter((c) => {
+    const matchesText =
+      q === "" ||
+      c.full_name.toLowerCase().includes(q) ||
+      c.email.toLowerCase().includes(q) ||
+      (c.company_name?.toLowerCase().includes(q) ?? false);
+    const matchesDomain =
+      domainFilter.size === 0 ||
+      c.specializations.some((s) => domainFilter.has(s));
+    return matchesText && matchesDomain;
+  });
 
   async function submit() {
     setError(null);
@@ -295,8 +353,42 @@ function InviteDialog({
     onDone();
   }
 
+  async function submitVendor(e: React.FormEvent) {
+    e.preventDefault();
+    setAddError(null);
+    setAdding(true);
+    const res = await addVendorAction({
+      tender_id: tenderId,
+      full_name: vName,
+      email: vEmail,
+      company_name: vCompany,
+      specializations: [...vDomains],
+    });
+    setAdding(false);
+    if (!res.ok) {
+      setAddError(res.error);
+      return;
+    }
+    setAddedVendor({ name: res.vendorName, tempPassword: res.tempPassword });
+    setCopied(false);
+    setVName("");
+    setVEmail("");
+    setVCompany("");
+    setVDomains(new Set());
+    // Refresh so the new vendor shows up as already-invited behind the dialog.
+    onDone();
+  }
+
+  function close() {
+    onOpenChange(false);
+    setError(null);
+    setAddError(null);
+    setAddOpen(false);
+    setAddedVendor(null);
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange} className="max-w-lg">
       <DialogHeader
         title="Invite contractors"
         description={
@@ -310,19 +402,36 @@ function InviteDialog({
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
+
+      {/* Search + domain filter over the existing contractor list. */}
+      <div className="space-y-2">
+        <Input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search by name, company or email…"
+          disabled={busy}
+        />
+        <DomainChips value={domainFilter} onToggle={toggleDomainFilter} disabled={busy} />
+      </div>
+
       {available.length === 0 ? (
         <p className="py-4 text-sm text-muted-foreground">
-          No more contractors available to invite. Admin adds contractor accounts
-          under Users.
+          {canAddVendor
+            ? "No existing contractors to invite. Add a new vendor below."
+            : "No more contractors available to invite. An Admin or Sr. Architect can add a new vendor."}
+        </p>
+      ) : filtered.length === 0 ? (
+        <p className="py-4 text-sm text-muted-foreground">
+          No contractors match your search.
         </p>
       ) : (
-        <ul className="max-h-72 divide-y overflow-y-auto">
-          {available.map((c) => (
+        <ul className="mt-3 max-h-56 divide-y overflow-y-auto">
+          {filtered.map((c) => (
             <li key={c.id}>
-              <label className="flex cursor-pointer items-center gap-3 py-2.5">
+              <label className="flex cursor-pointer items-start gap-3 py-2.5">
                 <input
                   type="checkbox"
-                  className="h-4 w-4"
+                  className="mt-0.5 h-4 w-4"
                   checked={selected.has(c.id)}
                   onChange={() => toggle(c.id)}
                   disabled={busy}
@@ -335,18 +444,152 @@ function InviteDialog({
                   <div className="truncate text-xs text-muted-foreground">
                     {c.email}
                   </div>
+                  <SpecBadges specializations={c.specializations} />
                 </div>
               </label>
             </li>
           ))}
         </ul>
       )}
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
-          Cancel
-        </Button>
+
+      <div className="mt-3 flex justify-end">
         <Button onClick={submit} disabled={busy || selected.size === 0}>
           {busy ? "Inviting…" : `Invite ${selected.size || ""}`.trim()}
+        </Button>
+      </div>
+
+      {/* Add new vendor — Admin + Sr. Architect only. */}
+      {canAddVendor && (
+        <div className="mt-4 border-t pt-4">
+          {addedVendor ? (
+            <Alert className="mb-2">
+              <AlertDescription>
+                <p className="font-medium text-foreground">
+                  {addedVendor.name} added and invited.
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Share this temporary password securely — they can change it
+                  after signing in.
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  <code className="rounded bg-muted px-2 py-1 font-mono text-sm">
+                    {addedVendor.tempPassword}
+                  </code>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      navigator.clipboard
+                        ?.writeText(addedVendor.tempPassword)
+                        .then(() => setCopied(true))
+                        .catch(() => {});
+                    }}
+                  >
+                    {copied ? "Copied" : "Copy"}
+                  </Button>
+                </div>
+                <div className="mt-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setAddedVendor(null);
+                      setAddOpen(true);
+                    }}
+                  >
+                    Add another vendor
+                  </Button>
+                </div>
+              </AlertDescription>
+            </Alert>
+          ) : !addOpen ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setAddOpen(true)}
+              disabled={busy}
+            >
+              + Add new vendor
+            </Button>
+          ) : (
+            <form onSubmit={submitVendor} className="space-y-3">
+              <p className="text-sm font-medium">New vendor</p>
+              {addError && (
+                <Alert variant="destructive">
+                  <AlertDescription>{addError}</AlertDescription>
+                </Alert>
+              )}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="v_name">Vendor name</Label>
+                  <Input
+                    id="v_name"
+                    value={vName}
+                    onChange={(e) => setVName(e.target.value)}
+                    disabled={adding}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="v_company">Company (optional)</Label>
+                  <Input
+                    id="v_company"
+                    value={vCompany}
+                    onChange={(e) => setVCompany(e.target.value)}
+                    disabled={adding}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="v_email">Email</Label>
+                <Input
+                  id="v_email"
+                  type="email"
+                  value={vEmail}
+                  onChange={(e) => setVEmail(e.target.value)}
+                  placeholder="vendor@example.com"
+                  autoComplete="off"
+                  disabled={adding}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Specialization / domain</Label>
+                <DomainChips
+                  value={vDomains}
+                  onToggle={toggleVendorDomain}
+                  disabled={adding}
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setAddOpen(false);
+                    setAddError(null);
+                  }}
+                  disabled={adding}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={adding || vName.trim().length < 2 || vEmail.trim() === ""}
+                >
+                  {adding ? "Adding…" : "Add & invite"}
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={close} disabled={busy}>
+          Close
         </Button>
       </DialogFooter>
     </Dialog>

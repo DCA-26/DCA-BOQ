@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  BookmarkCheck,
   ChevronDown,
   Plus,
   RefreshCw,
@@ -38,6 +39,7 @@ import {
   saveBoqAction,
 } from "@/app/(app)/boqs/actions";
 import { LibraryImportDialog } from "@/components/boqs/library-import-dialog";
+import { SaveToLibraryDialog } from "@/components/boqs/save-to-library-dialog";
 
 const AUTOSAVE_MS = 30_000;
 
@@ -50,7 +52,7 @@ type BadgeVariant = "default" | "secondary" | "success" | "muted" | "destructive
 
 const STATUS_VARIANT: Record<BoqStatus, BadgeVariant> = {
   draft: "muted",
-  pending_sr_review: "secondary",
+  pending_sr_review: "destructive",
   revision_required: "destructive",
   sr_approved: "default",
   client_review: "default",
@@ -206,6 +208,18 @@ export function BoqEditor({
   function patchItem(id: string, patch: Partial<EditItem>) {
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
     markDirty();
+  }
+
+  // After a manual row is saved into the library, link the BOQ row to the new
+  // catalogue entry. The library item is independent — editing the BOQ row later
+  // never changes it; the link just records provenance and hides the (now
+  // redundant) "Save to Library" action. Persisted on the next save/autosave.
+  function linkItemToLibrary(
+    id: string,
+    libraryItemId: string,
+    itemCode: string | null,
+  ) {
+    patchItem(id, { library_item_id: libraryItemId, item_code: itemCode });
   }
 
   function patchSection(id: string, patch: Partial<EditSection>) {
@@ -686,17 +700,6 @@ export function BoqEditor({
                   <span className="text-sm font-semibold tabular-nums">
                     {formatINR(totals.perSection[sec.id] ?? 0, true)}
                   </span>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      onClick={() => removeSection(sec.id)}
-                      disabled={busy}
-                      className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-red-300 disabled:opacity-50"
-                      aria-label="Remove section"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
                 </div>
               </div>
 
@@ -722,7 +725,7 @@ export function BoqEditor({
                           <th className="px-3 py-2 text-right font-medium">
                             Total
                           </th>
-                          {canEdit && <th className="w-10 px-2 py-2" />}
+                          {canEdit && <th className="w-16 px-2 py-2" />}
                         </tr>
                       </thead>
                       <tbody className="divide-y">
@@ -744,6 +747,7 @@ export function BoqEditor({
                                 key={it.id}
                                 it={it}
                                 area={area}
+                                sectionType={sec.section_type}
                                 amount={c.amount}
                                 gst={c.gst}
                                 total={c.total}
@@ -755,6 +759,9 @@ export function BoqEditor({
                                 }
                                 onPatch={(patch) => patchItem(it.id, patch)}
                                 onRemove={() => removeItem(it.id)}
+                                onLinkLibrary={(libId, code) =>
+                                  linkItemToLibrary(it.id, libId, code)
+                                }
                               />
                             );
                           })
@@ -792,7 +799,7 @@ export function BoqEditor({
         })
       )}
 
-      {canEdit && (
+      {canEdit && sections.length === 0 && (
         <button
           type="button"
           onClick={addSection}
@@ -844,6 +851,7 @@ function TotalCell({
 function ItemRow({
   it,
   area,
+  sectionType,
   amount,
   gst,
   total,
@@ -853,9 +861,11 @@ function ItemRow({
   onToggle,
   onPatch,
   onRemove,
+  onLinkLibrary,
 }: {
   it: EditItem;
   area: boolean;
+  sectionType: string;
   amount: number;
   gst: number;
   total: number;
@@ -865,6 +875,7 @@ function ItemRow({
   onToggle: () => void;
   onPatch: (patch: Partial<EditItem>) => void;
   onRemove: () => void;
+  onLinkLibrary: (libraryItemId: string, itemCode: string | null) => void;
 }) {
   return (
     <>
@@ -1008,16 +1019,40 @@ function ItemRow({
         </td>
 
         {canEdit && (
-          <td className="px-1 py-1.5 text-center">
-            <button
-              type="button"
-              onClick={onRemove}
-              disabled={busy}
-              className="rounded p-1 text-muted-foreground opacity-0 transition hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 disabled:opacity-50"
-              aria-label="Delete item"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
+          <td className="px-1 py-1.5">
+            <div className="flex items-center justify-center gap-0.5">
+              {it.library_item_id ? (
+                <span
+                  title={`Saved to library${it.item_code ? ` · ${it.item_code}` : ""}`}
+                  className="rounded p-1 text-emerald-600 dark:text-emerald-500"
+                >
+                  <BookmarkCheck className="h-4 w-4" />
+                </span>
+              ) : (
+                <SaveToLibraryDialog
+                  compact
+                  defaults={{
+                    item_name: it.item_name,
+                    unit: it.unit,
+                    architect_rate: it.architect_rate,
+                    gst_percent: it.gst_percent,
+                    description: it.short_description || it.detailed_description,
+                  }}
+                  sectionType={sectionType}
+                  onSaved={onLinkLibrary}
+                  disabled={busy || it.item_name.trim() === ""}
+                />
+              )}
+              <button
+                type="button"
+                onClick={onRemove}
+                disabled={busy}
+                className="rounded p-1 text-muted-foreground opacity-0 transition hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 disabled:opacity-50"
+                aria-label="Delete item"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
           </td>
         )}
       </tr>
@@ -1057,6 +1092,14 @@ function ItemRow({
                   (Number(it.length) || 0) * (Number(it.width) || 0),
                 )}{" "}
                 (length × width)
+              </p>
+            )}
+            {canEdit && !it.library_item_id && (
+              <p className="mt-3 border-t pt-3 text-xs text-muted-foreground">
+                Tip: use the{" "}
+                <BookmarkCheck className="inline h-3.5 w-3.5 align-text-bottom" />{" "}
+                bookmark action on this row to add it to the material library and
+                reuse it across BOQs.
               </p>
             )}
           </td>

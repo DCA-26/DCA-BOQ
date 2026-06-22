@@ -15,8 +15,12 @@ import {
   deleteSectionSchema,
   addItemSchema,
   deleteItemSchema,
+  deleteBoqSchema,
   saveBoqSchema,
+  BOQ_TYPE_LABELS,
+  type BoqType,
 } from "@/lib/validations/boq";
+import { createNotification } from "@/lib/notifications";
 
 // Editing is internal-only (admin/sr/jr). RLS (can_edit_boq = is_internal AND
 // has_project_access) is the real boundary; these role re-checks are
@@ -122,6 +126,39 @@ export async function createBoqAction(input: unknown): Promise<CreateResult> {
 
   if (error || !data) {
     return { ok: false, error: friendly(error?.message ?? "create failed") };
+  }
+
+  const sectionType = BOQ_TYPE_LABELS[parsed.data.boq_type as BoqType] ?? "Other";
+  await supabase.from("boq_sections").insert({
+    boq_id: data.id,
+    section_type: sectionType,
+    section_name: sectionType,
+    display_order: 0,
+  });
+
+  // Notify the project's Sr. Architect when a Jr. Architect creates a BOQ.
+  const [{ data: creator }, { data: project }] = await Promise.all([
+    supabase.from("profiles").select("full_name, role").eq("id", userId).maybeSingle(),
+    supabase
+      .from("projects")
+      .select("project_name, sr_architect_id")
+      .eq("id", parsed.data.project_id)
+      .maybeSingle(),
+  ]);
+
+  if (
+    creator?.role === "jr_architect" &&
+    project?.sr_architect_id &&
+    project.sr_architect_id !== userId
+  ) {
+    await createNotification({
+      userId: project.sr_architect_id,
+      type: "project_update",
+      title: `New BOQ created in ${project.project_name ?? "your project"}`,
+      message: `${creator.full_name ?? "A team member"} created a new BOQ: ${parsed.data.title}.`,
+      referenceId: data.id,
+      referenceType: "boq",
+    });
   }
 
   revalidatePath("/boqs");
@@ -292,6 +329,56 @@ export async function deleteItemAction(
   const totals = await fetchTotals(supabase, boq_id);
   revalidatePath(`/boqs/${boq_id}`);
   return { ok: true, totals };
+}
+
+// ---------------------------------------------------------------------------
+// DELETE BOQ — only draft BOQs with no linked tenders can be deleted.
+// ---------------------------------------------------------------------------
+export async function deleteBoqAction(
+  input: unknown,
+): Promise<ActionResult> {
+  await requireRole([...CAN_EDIT]);
+
+  const parsed = deleteBoqSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid request." };
+  const { id } = parsed.data;
+
+  const supabase = createClient();
+
+  const { data: boq } = await supabase
+    .from("boqs")
+    .select("id, status")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (!boq) return { ok: false, error: "You don't have access to this BOQ." };
+  if (boq.status !== "draft") {
+    return { ok: false, error: "Only draft BOQs can be deleted." };
+  }
+
+  const { count } = await supabase
+    .from("tenders")
+    .select("id", { count: "exact", head: true })
+    .eq("boq_id", id);
+
+  if (count && count > 0) {
+    return { ok: false, error: "This BOQ has linked tenders and cannot be deleted." };
+  }
+
+  const { data, error } = await supabase
+    .from("boqs")
+    .delete()
+    .eq("id", id)
+    .eq("status", "draft")
+    .select("id");
+
+  if (error) return { ok: false, error: friendly(error.message) };
+  if (!data || data.length === 0) {
+    return { ok: false, error: "You don't have permission to delete this BOQ." };
+  }
+
+  revalidatePath("/boqs");
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------

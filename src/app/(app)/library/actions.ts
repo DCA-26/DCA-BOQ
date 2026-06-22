@@ -20,6 +20,12 @@ export type ActionResult = { ok: true } | { ok: false; error: string };
 // is defence-in-depth so Jr/clients/contractors get a clean message, not a 500.
 const CAN_MANAGE = ["admin", "sr_architect"] as const;
 
+// CREATE is open to all internal staff, including Jr. Architects, so they can
+// save a manually-entered BOQ item into the catalogue from the BOQ editor. The
+// matching RLS insert policy (is_internal) is the real boundary. Editing,
+// soft-delete and bulk import stay Admin + Sr only (CAN_MANAGE above).
+const CAN_CREATE = ["admin", "sr_architect", "jr_architect"] as const;
+
 function friendly(message: string): string {
   const m = message.toLowerCase();
   if (m.includes("duplicate") || m.includes("unique")) {
@@ -40,8 +46,10 @@ function friendly(message: string): string {
 // ---------------------------------------------------------------------------
 export async function createLibraryItemAction(
   input: unknown,
-): Promise<ActionResult> {
-  await requireRole([...CAN_MANAGE]);
+): Promise<
+  { ok: true; id: string; item_code: string | null } | { ok: false; error: string }
+> {
+  await requireRole([...CAN_CREATE]);
 
   const parsed = createLibraryItemSchema.safeParse(input);
   if (!parsed.success) {
@@ -49,15 +57,18 @@ export async function createLibraryItemAction(
   }
 
   const supabase = createClient();
-  const { error } = await supabase.from("material_library").insert({
-    ...parsed.data,
-    is_active: true,
-  });
+  const { data, error } = await supabase
+    .from("material_library")
+    .insert({ ...parsed.data, is_active: true })
+    .select("id, item_code")
+    .single();
 
-  if (error) return { ok: false, error: friendly(error.message) };
+  if (error || !data) {
+    return { ok: false, error: friendly(error?.message ?? "create failed") };
+  }
 
   revalidatePath("/library");
-  return { ok: true };
+  return { ok: true, id: data.id as string, item_code: (data.item_code as string | null) ?? null };
 }
 
 // ---------------------------------------------------------------------------

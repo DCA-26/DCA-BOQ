@@ -254,7 +254,7 @@ Failed sends: retry 3×, alert Admin on final failure.
 ### Key screens (from Base44 + enhancements)
 - **Setup wizard** (first-run only)
 - **Project detail** with tabs: Overview / Team / BOQs (clients see BOQs only)
-- **Team management** — Admin global + Sr. Architect inline on project
+// **Team management** — Admin global + Sr. Architect inline on project
 - **BOQ editor** — spreadsheet-like, sections with items, library picker modal, approval panel (right column at xl breakpoint), live calc, autosave 30s, drag reorder
 - **BOQ section block** — collapsible, table with: item name, description, unit, qty, rate, GST%, amount, GST, total, delete; "Add Item" and "From Library" buttons
 - **Approval panel** — status badge + version, notes textarea, role-based action buttons, approval history timeline

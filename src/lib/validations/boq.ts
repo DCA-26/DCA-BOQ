@@ -45,7 +45,7 @@ export type BoqStatus = (typeof BOQ_STATUSES)[number];
 
 export const BOQ_STATUS_LABELS: Record<BoqStatus, string> = {
   draft: "Draft",
-  pending_sr_review: "Pending review",
+  pending_sr_review: "Pending approval",
   revision_required: "Revision required",
   sr_approved: "Approved (internal)",
   client_review: "With client",
@@ -249,6 +249,11 @@ export const deleteItemSchema = z.object({
   boq_id: z.string().uuid("Invalid BOQ id"),
 });
 export type DeleteItemInput = z.infer<typeof deleteItemSchema>;
+
+export const deleteBoqSchema = z.object({
+  id: z.string().uuid("Invalid BOQ id"),
+});
+export type DeleteBoqInput = z.infer<typeof deleteBoqSchema>;
 
 // ---------------------------------------------------------------------------
 // Bulk save (autosave + manual Save). Rows already exist (created via add* on

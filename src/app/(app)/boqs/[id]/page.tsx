@@ -19,8 +19,10 @@ import type {
 } from "@/types/database";
 import { Badge } from "@/components/ui/badge";
 import { BoqEditor } from "@/components/boqs/boq-editor";
+import { BoqDetailLayout } from "@/components/boqs/boq-detail-layout";
 import { BoqWorkflow } from "@/components/boqs/boq-workflow";
 import { ClientBoqView } from "@/components/boqs/client-boq-view";
+import { BoqDeleteButton } from "@/components/boqs/boq-delete-button";
 import {
   BoqVersionHistory,
   type VersionView,
@@ -35,7 +37,7 @@ type BadgeVariant = "default" | "secondary" | "success" | "muted" | "destructive
 
 const STATUS_VARIANT: Record<BoqStatus, BadgeVariant> = {
   draft: "muted",
-  pending_sr_review: "secondary",
+  pending_sr_review: "destructive",
   revision_required: "destructive",
   sr_approved: "default",
   client_review: "default",
@@ -48,7 +50,7 @@ export default async function BoqEditorPage({
 }: {
   params: { id: string };
 }) {
-  const { profile } = await requireRole([
+  const { userId, profile } = await requireRole([
     "admin",
     "sr_architect",
     "jr_architect",
@@ -57,11 +59,13 @@ export default async function BoqEditorPage({
 
   const supabase = createClient();
 
-  const { data: boqData } = await supabase
+  let boqQuery = supabase
     .from("boqs")
     .select("*, project:projects!project_id(name, project_code)")
-    .eq("id", params.id)
-    .maybeSingle();
+    .eq("id", params.id);
+  if (profile.role === "jr_architect") boqQuery = boqQuery.eq("created_by", userId);
+
+  const { data: boqData } = await boqQuery.maybeSingle();
 
   // RLS scopes visibility — no row means no access (or it doesn't exist). For a
   // client this also means the BOQ isn't in a status they're allowed to see
@@ -287,6 +291,9 @@ export default async function BoqEditorPage({
               : ""}
           </p>
         </div>
+        {status === "draft" && (
+          <BoqDeleteButton boqId={boq.id} boqTitle={boq.title} />
+        )}
       </div>
 
       {!canEdit && (
@@ -295,38 +302,42 @@ export default async function BoqEditorPage({
         </div>
       )}
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start">
-        <BoqEditor
-          boq={boq}
-          initialSections={(sectionData as BoqSection[] | null) ?? []}
-          initialItems={(itemData as BoqItem[] | null) ?? []}
-          libraryItems={libraryItems}
-          canEdit={canEdit}
-        />
-
-        <div className="space-y-4 xl:sticky xl:top-4">
-          <BoqWorkflow
-            boq={{
-              id: boq.id,
-              status,
-              client_name: boq.client_name,
-              client_email: boq.client_email,
-              validity_days: boq.validity_days,
-              revision_count: boq.revision_count,
-              dispatch_date: boq.dispatch_date,
-              client_revision_note: boq.client_revision_note,
-            }}
-            role={profile.role}
-            latestNote={latestNote}
+      <BoqDetailLayout
+        hasPanels
+        editor={
+          <BoqEditor
+            boq={boq}
+            initialSections={(sectionData as BoqSection[] | null) ?? []}
+            initialItems={(itemData as BoqItem[] | null) ?? []}
+            libraryItems={libraryItems}
+            canEdit={canEdit}
           />
+        }
+        panels={
+          <>
+            <BoqWorkflow
+              boq={{
+                id: boq.id,
+                status,
+                client_name: boq.client_name,
+                client_email: boq.client_email,
+                validity_days: boq.validity_days,
+                revision_count: boq.revision_count,
+                dispatch_date: boq.dispatch_date,
+                client_revision_note: boq.client_revision_note,
+              }}
+              role={profile.role}
+              latestNote={latestNote}
+            />
 
-          {approvalEntries.length > 0 && (
-            <ApprovalTimeline entries={approvalEntries} />
-          )}
+            {approvalEntries.length > 0 && (
+              <ApprovalTimeline entries={approvalEntries} />
+            )}
 
-          {versions.length > 0 && <BoqVersionHistory versions={versions} />}
-        </div>
-      </div>
+            {versions.length > 0 && <BoqVersionHistory versions={versions} />}
+          </>
+        }
+      />
     </div>
   );
 }

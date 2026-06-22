@@ -1,11 +1,18 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
 // Minimal controlled modal — dependency-free. Closes on backdrop click and Esc.
 // Sufficient for the small forms in this app; can be swapped for radix-dialog
 // later if richer focus management is needed.
+//
+// Rendered through a portal to document.body so the `fixed inset-0` overlay is
+// always positioned against the viewport — never trapped by an ancestor that
+// establishes a containing block for fixed descendants (e.g. a `backdrop-blur`
+// / `transform` / `filter` header). Without this, opening the dialog from such
+// an ancestor clips it to that element's box.
 export function Dialog({
   open,
   onOpenChange,
@@ -17,6 +24,9 @@ export function Dialog({
   className?: string;
   children: React.ReactNode;
 }) {
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => setMounted(true), []);
+
   React.useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
@@ -32,9 +42,9 @@ export function Dialog({
     };
   }, [open, onOpenChange]);
 
-  if (!open) return null;
+  if (!open || !mounted) return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm sm:items-center"
       onMouseDown={(e) => {
@@ -51,7 +61,8 @@ export function Dialog({
       >
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

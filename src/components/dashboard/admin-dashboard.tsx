@@ -1,9 +1,17 @@
 import Link from "next/link";
-import { FolderKanban, FileSpreadsheet, Gavel, Users } from "lucide-react";
+import {
+  FolderKanban,
+  FileSpreadsheet,
+  Gavel,
+  Users,
+  ClipboardCheck,
+  Send,
+  RotateCcw,
+  IndianRupee,
+} from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { formatDate, formatINR } from "@/lib/format";
 import { BOQ_STATUS_LABELS, type BoqStatus } from "@/lib/validations/boq";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -12,27 +20,52 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { StatCard, StatusBar, EmptyHint, type BarSegment } from "./ui";
+import { StatCard, DonutChart, EmptyHint, type DonutSegment } from "./ui";
 
 // =============================================================================
-// Admin dashboard (CLAUDE.md §9): project stats, BOQ status breakdown, user
-// count, recent activity, and the user-management entry. Admin RLS sees the
-// whole system, so these are global counts.
+// Admin dashboard (CLAUDE.md §9): project stats, BOQ status breakdown, tender
+// pipeline, action-needed KPIs and recent activity. Admin RLS sees the whole
+// system, so these are global counts. (User management lives in the sidebar
+// "Users" entry — not duplicated here.)
 // =============================================================================
 
-const BOQ_BAR_CLASS: Record<BoqStatus, string> = {
-  draft: "bg-slate-300",
-  pending_sr_review: "bg-blue-400",
-  revision_required: "bg-orange-400",
-  sr_approved: "bg-violet-400",
-  client_review: "bg-amber-400",
-  client_revision: "bg-red-400",
-  client_approved: "bg-emerald-500",
+type TenderStatus =
+  | "draft"
+  | "published"
+  | "under_evaluation"
+  | "awarded"
+  | "cancelled";
+
+const TENDER_LABELS: Record<TenderStatus, string> = {
+  draft: "Draft",
+  published: "Published",
+  under_evaluation: "Under evaluation",
+  awarded: "Awarded",
+  cancelled: "Cancelled",
+};
+
+// Donut arc + legend colours (hex so they apply to SVG strokes and inline dots).
+const TENDER_COLOR: Record<TenderStatus, string> = {
+  draft: "#cbd5e1", // slate-300
+  published: "#60a5fa", // blue-400
+  under_evaluation: "#fbbf24", // amber-400
+  awarded: "#10b981", // emerald-500
+  cancelled: "#f87171", // red-400
+};
+
+const BOQ_COLOR: Record<BoqStatus, string> = {
+  draft: "#cbd5e1", // slate-300
+  pending_sr_review: "#f87171", // red-400
+  revision_required: "#fb923c", // orange-400
+  sr_approved: "#a78bfa", // violet-400
+  client_review: "#fbbf24", // amber-400
+  client_revision: "#fb7185", // rose-400
+  client_approved: "#10b981", // emerald-500
 };
 
 const BOQ_BADGE: Record<BoqStatus, "default" | "secondary" | "success" | "muted" | "destructive"> = {
   draft: "muted",
-  pending_sr_review: "secondary",
+  pending_sr_review: "destructive",
   revision_required: "destructive",
   sr_approved: "default",
   client_review: "default",
@@ -48,8 +81,8 @@ export async function AdminDashboard() {
     { count: activeProjects },
     { count: userCount },
     { count: activeUsers },
-    { count: tenderCount },
-    { count: publishedTenders },
+    { data: tenderRows },
+    { count: bidsSubmitted },
     { data: boqStatusRows },
     { data: recentRows },
   ] = await Promise.all([
@@ -63,11 +96,11 @@ export async function AdminDashboard() {
       .from("profiles")
       .select("id", { count: "exact", head: true })
       .eq("is_active", true),
-    supabase.from("tenders").select("id", { count: "exact", head: true }),
+    supabase.from("tenders").select("status"),
     supabase
-      .from("tenders")
+      .from("vendor_bids")
       .select("id", { count: "exact", head: true })
-      .eq("status", "published"),
+      .eq("status", "submitted"),
     supabase.from("boqs").select("status, grand_total"),
     supabase
       .from("boqs")
@@ -75,6 +108,26 @@ export async function AdminDashboard() {
       .order("updated_at", { ascending: false })
       .limit(6),
   ]);
+
+  // Tender pipeline breakdown.
+  const tenderCounts: Record<TenderStatus, number> = {
+    draft: 0,
+    published: 0,
+    under_evaluation: 0,
+    awarded: 0,
+    cancelled: 0,
+  };
+  for (const t of (tenderRows as { status: TenderStatus }[] | null) ?? []) {
+    if (t.status in tenderCounts) tenderCounts[t.status] += 1;
+  }
+  const tenderTotal = Object.values(tenderCounts).reduce((a, b) => a + b, 0);
+  const tenderSegments: DonutSegment[] = (
+    Object.keys(tenderCounts) as TenderStatus[]
+  ).map((s) => ({
+    label: TENDER_LABELS[s],
+    count: tenderCounts[s],
+    color: TENDER_COLOR[s],
+  }));
 
   const statusCounts: Record<BoqStatus, number> = {
     draft: 0,
@@ -94,13 +147,19 @@ export async function AdminDashboard() {
   }
   const boqTotal = Object.values(statusCounts).reduce((a, b) => a + b, 0);
 
-  const segments: BarSegment[] = (Object.keys(statusCounts) as BoqStatus[]).map(
-    (s) => ({
-      label: BOQ_STATUS_LABELS[s],
-      count: statusCounts[s],
-      className: BOQ_BAR_CLASS[s],
-    }),
-  );
+  // Action-needed roll-ups for the KPI strip.
+  const pendingReview = statusCounts.pending_sr_review;
+  const awaitingClient = statusCounts.client_review;
+  const needsRevision =
+    statusCounts.revision_required + statusCounts.client_revision;
+
+  const segments: DonutSegment[] = (
+    Object.keys(statusCounts) as BoqStatus[]
+  ).map((s) => ({
+    label: BOQ_STATUS_LABELS[s],
+    count: statusCounts[s],
+    color: BOQ_COLOR[s],
+  }));
 
   const recent =
     (recentRows as
@@ -128,8 +187,8 @@ export async function AdminDashboard() {
         />
         <StatCard
           label="Tenders"
-          value={tenderCount ?? 0}
-          hint={`${publishedTenders ?? 0} published`}
+          value={tenderTotal}
+          hint={`${tenderCounts.published} published · ${bidsSubmitted ?? 0} bids`}
           href="/tenders"
           icon={Gavel}
           tone="violet"
@@ -144,6 +203,45 @@ export async function AdminDashboard() {
         />
       </div>
 
+      {/* Action-needed KPIs — what the org should act on right now. */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        <StatCard
+          label="Pending review"
+          value={pendingReview}
+          hint="Awaiting Sr. Architect"
+          href="/boqs?status=pending_sr_review"
+          icon={ClipboardCheck}
+          tone="warning"
+          emphasizeValue
+        />
+        <StatCard
+          label="Awaiting client"
+          value={awaitingClient}
+          hint="Dispatched, not yet decided"
+          href="/boqs?status=client_review"
+          icon={Send}
+          tone="info"
+          emphasizeValue
+        />
+        <StatCard
+          label="Needs revision"
+          value={needsRevision}
+          hint="Sr. or client returned"
+          href="/boqs?status=revision_required"
+          icon={RotateCcw}
+          tone="danger"
+          emphasizeValue
+        />
+        <StatCard
+          label="Approved value"
+          value={formatINR(approvedValue)}
+          hint={`${statusCounts.client_approved} approved BOQ(s)`}
+          icon={IndianRupee}
+          tone="success"
+          emphasizeValue
+        />
+      </div>
+
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
@@ -151,25 +249,19 @@ export async function AdminDashboard() {
             <CardDescription>Across all projects.</CardDescription>
           </CardHeader>
           <CardContent>
-            <StatusBar segments={segments} />
+            <DonutChart segments={segments} centerLabel="BOQs" />
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between gap-2">
-            <div>
-              <CardTitle className="text-lg">User management</CardTitle>
-              <CardDescription>Create and manage all accounts.</CardDescription>
-            </div>
-            <Link href="/users">
-              <Button size="sm">Manage users</Button>
-            </Link>
+          <CardHeader>
+            <CardTitle className="text-lg">Tender pipeline</CardTitle>
+            <CardDescription>
+              {tenderTotal} tender(s) · {bidsSubmitted ?? 0} bid(s) submitted.
+            </CardDescription>
           </CardHeader>
           <CardContent>
-            <p className="text-sm text-muted-foreground">
-              {userCount ?? 0} account(s), {activeUsers ?? 0} active. Admins create
-              every account; Senior Architects assign existing people to projects.
-            </p>
+            <DonutChart segments={tenderSegments} centerLabel="Tenders" />
           </CardContent>
         </Card>
       </div>

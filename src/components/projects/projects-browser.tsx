@@ -276,7 +276,7 @@ export function ProjectsBrowser({
                   <th className="px-4 py-2.5 font-medium">Type</th>
                   <th className="px-4 py-2.5 font-medium">Location</th>
                   <th className="px-4 py-2.5 font-medium">Client</th>
-                  <th className="px-4 py-2.5 font-medium">Owner</th>
+                  <th className="px-4 py-2.5 font-medium">Lead</th>
                   <th className="px-4 py-2.5 font-medium">Status</th>
                   <th className="px-4 py-2.5 text-right font-medium">Budget</th>
                 </tr>
@@ -371,7 +371,7 @@ export function ProjectsBrowser({
                     )}
                     {p.location && <Meta icon={MapPin}>{p.location}</Meta>}
                     {p.client_name && <Meta icon={User}>{p.client_name}</Meta>}
-                    <Meta icon={User}>Owner: {p.owner?.full_name ?? "—"}</Meta>
+                    <Meta icon={User}>Lead: {p.owner?.full_name ?? "—"}</Meta>
                     {(p.start_date || p.end_date) && (
                       <Meta icon={CalendarRange}>
                         {formatDate(p.start_date)} → {formatDate(p.end_date)}

@@ -1,8 +1,11 @@
 "use server";
 
+import { randomBytes } from "crypto";
 import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { logActivity } from "@/lib/audit";
 import { formatDate } from "@/lib/format";
 import { notifyTenderInvitation } from "@/lib/notifications";
 import {
@@ -14,6 +17,7 @@ import {
   tenderIdSchema,
   type TenderStatus,
 } from "@/lib/validations/tender";
+import { addVendorSchema } from "@/lib/validations/vendor";
 
 // =============================================================================
 // Tender actions (Step 10): create from a client-approved BOQ, edit (draft), invite
@@ -25,6 +29,9 @@ import {
 // =============================================================================
 
 const CAN_MANAGE = ["admin", "sr_architect", "jr_architect"] as const;
+// Inline vendor creation is account creation, so it's narrower than CAN_MANAGE:
+// Admin + Sr. Architect only (product decision; CLAUDE.md §3).
+const CAN_ADD_VENDOR = ["admin", "sr_architect"] as const;
 
 export type ActionResult = { ok: true } | { ok: false; error: string };
 type CreateResult = { ok: true; id: string } | { ok: false; error: string };
@@ -35,10 +42,19 @@ function friendly(message: string): string {
   if (m.includes("row-level") || m.includes("policy") || m.includes("permission")) {
     return "You don't have permission to do that.";
   }
+  if (m.includes("registered")) {
+    return "A user with that email already exists. Invite them from the existing list instead.";
+  }
   if (m.includes("duplicate") || m.includes("unique")) {
     return "Some of those are already invited.";
   }
   return "Something went wrong. Please try again.";
+}
+
+// A URL-safe temporary password (~12 chars) for an inline-created vendor. Always
+// satisfies the 8-char minimum; shown once to the creator to share securely.
+function generateTempPassword(): string {
+  return randomBytes(9).toString("base64url");
 }
 
 type LoadedTender = {
@@ -272,6 +288,98 @@ export async function inviteContractorsAction(input: unknown): Promise<ActionRes
 
   revalidatePath(`/tenders/${tender_id}`);
   return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// ADD VENDOR — create a brand-new contractor account AND invite it to this
+// tender in one step (Admin + Sr. Architect only). Creation goes through the
+// service-role admin client after the role re-check; the invite uses the RLS
+// client so manages_tender + invited_by=self still hold. Returns a one-time
+// temporary password for the creator to share securely.
+// ---------------------------------------------------------------------------
+export type AddVendorResult =
+  | { ok: true; tempPassword: string; vendorName: string }
+  | { ok: false; error: string };
+
+export async function addVendorAction(input: unknown): Promise<AddVendorResult> {
+  const { userId, profile } = await requireRole([...CAN_ADD_VENDOR]);
+
+  const parsed = addVendorSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input." };
+  }
+  const { tender_id, full_name, email, company_name, specializations } = parsed.data;
+
+  const supabase = createClient();
+  const loaded = await loadTender(supabase, tender_id);
+  if (!loaded.ok) return loaded;
+  const tender = loaded.tender;
+  if (tender.status !== "draft" && tender.status !== "published") {
+    return { ok: false, error: "You can only add vendors to a draft or published tender." };
+  }
+
+  const admin = createAdminClient();
+  const tempPassword = generateTempPassword();
+
+  // 1) Auth user (email pre-confirmed; the architect vouches for the account).
+  const { data: created, error: authErr } = await admin.auth.admin.createUser({
+    email,
+    password: tempPassword,
+    email_confirm: true,
+    user_metadata: { full_name },
+  });
+  if (authErr || !created.user) {
+    return { ok: false, error: friendly(authErr?.message ?? "create failed") };
+  }
+  const vendorId = created.user.id;
+
+  // 2) Matching contractor profile. Roll back the auth user on failure so the
+  //    email can be reused (mirrors the Admin create-user flow).
+  const { error: profileErr } = await admin.from("profiles").insert({
+    id: vendorId,
+    full_name,
+    email,
+    role: "contractor",
+    company_name,
+    specializations,
+    is_active: true,
+  });
+  if (profileErr) {
+    await admin.auth.admin.deleteUser(vendorId);
+    return { ok: false, error: friendly(profileErr.message) };
+  }
+
+  // 3) Invite them to this tender (RLS client: invited_by = self).
+  const { error: invErr } = await supabase.from("tender_invitations").insert({
+    tender_id,
+    contractor_id: vendorId,
+    invited_by: userId,
+  });
+  if (invErr) {
+    // The account exists and is reusable; only the invite failed. Keep the
+    // account (it shows up in the existing list) and report the partial result.
+    return {
+      ok: false,
+      error: "Vendor account created, but adding them to this tender failed. Invite them from the list.",
+    };
+  }
+
+  // 4) If the tender is already live, email the new invitee now (trigger #4).
+  if (tender.status === "published") {
+    await sendInvitations(supabase, tender, [vendorId]);
+  }
+
+  await logActivity(supabase, {
+    action: "user_created",
+    performedBy: userId,
+    performedByName: profile.full_name,
+    entityType: "user",
+    entityId: vendorId,
+    details: `Added vendor ${full_name} (contractor) and invited to a tender`,
+  });
+
+  revalidatePath(`/tenders/${tender_id}`);
+  return { ok: true, tempPassword, vendorName: full_name };
 }
 
 // ---------------------------------------------------------------------------

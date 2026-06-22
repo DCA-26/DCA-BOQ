@@ -29,7 +29,9 @@ export type AwardContractor = {
   contractorId: string;
   name: string;
   company: string | null;
-  total: number;
+  total: number; // effective total used for ranking (negotiated where finalized)
+  submittedTotal?: number; // the bid as submitted, when it differs from `total`
+  negotiated?: boolean; // a finalized negotiation set this bid's effective total
   isL1: boolean;
   isTie: boolean;
 };
@@ -70,6 +72,7 @@ export function AwardPanel({
                 <span className="font-semibold">{winner.name}</span>
                 {winner.company ? ` · ${winner.company}` : ""} —{" "}
                 <span className="font-semibold">{formatINR(winner.total)}</span>
+                <NegotiatedHint c={winner} />
               </span>
             ) : (
               <span className="text-sm text-muted-foreground">
@@ -167,6 +170,7 @@ export function AwardPanel({
               <span className="text-sm">
                 <span className="font-medium">{c.name}</span>
                 {c.company ? ` · ${c.company}` : ""} — {formatINR(c.total)}
+                <NegotiatedHint c={c} />
               </span>
             </label>
           ))}
@@ -188,6 +192,7 @@ export function AwardPanel({
           <span className="font-semibold">{winner.name}</span>
           {winner.company ? ` · ${winner.company}` : ""} —{" "}
           <span className="font-semibold">{formatINR(winner.total)}</span>
+          <NegotiatedHint c={winner} />
         </p>
         <Button onClick={() => setConfirmBidId(winner.bidId)} disabled={busy}>
           Award L1
@@ -206,7 +211,9 @@ export function AwardPanel({
       <CardHeader>
         <CardTitle className="text-lg">Award L1</CardTitle>
         <CardDescription>
-          Awarding closes the tender, issues a Letter of Intent to the winner, and
+          L1 is the lowest total — the negotiated total where a negotiation has
+          been finalized, otherwise the submitted bid. Awarding is a manual step:
+          it closes the tender, issues a Letter of Intent to the winner, and
           notifies the other contractors. This can&apos;t be undone.
         </CardDescription>
       </CardHeader>
@@ -258,5 +265,19 @@ export function AwardPanel({
         </DialogFooter>
       </Dialog>
     </Card>
+  );
+}
+
+// A subtle "(negotiated from ₹X)" note shown when a bid's ranking total comes
+// from a finalized negotiation rather than the submitted amount.
+function NegotiatedHint({ c }: { c: AwardContractor }) {
+  if (!c.negotiated || c.submittedTotal == null || c.submittedTotal === c.total) {
+    return null;
+  }
+  return (
+    <span className="text-xs text-muted-foreground">
+      {" "}
+      (negotiated from {formatINR(c.submittedTotal)})
+    </span>
   );
 }

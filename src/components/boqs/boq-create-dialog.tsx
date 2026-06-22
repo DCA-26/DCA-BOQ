@@ -22,14 +22,21 @@ import {
 type ProjectOption = { id: string; name: string; project_code: string | null };
 
 // Creates a draft BOQ against a project the user can access, then routes into
-// the editor. Project list is RLS-scoped server-side (Jr sees only assigned).
-export function BoqCreateDialog({ projects }: { projects: ProjectOption[] }) {
+// the editor. When `fixedProjectId` is set (e.g. from a project detail page)
+// the project selector is hidden and the value is locked.
+export function BoqCreateDialog({
+  projects,
+  fixedProjectId,
+}: {
+  projects: ProjectOption[];
+  fixedProjectId?: string;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [projectId, setProjectId] = useState("");
+  const [projectId, setProjectId] = useState(fixedProjectId ?? "");
   const [title, setTitle] = useState("");
   const [boqType, setBoqType] = useState<BoqType | "">("");
   const [boqMode, setBoqMode] = useState<BoqMode>("detailed");
@@ -37,7 +44,7 @@ export function BoqCreateDialog({ projects }: { projects: ProjectOption[] }) {
 
   function reset() {
     setError(null);
-    setProjectId("");
+    setProjectId(fixedProjectId ?? "");
     setTitle("");
     setBoqType("");
     setBoqMode("detailed");
@@ -103,24 +110,26 @@ export function BoqCreateDialog({ projects }: { projects: ProjectOption[] }) {
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3.5">
-            <div className="space-y-1.5">
-              <Label htmlFor="project_id">Project</Label>
-              <Select
-                id="project_id"
-                value={projectId}
-                onChange={(e) => setProjectId(e.target.value)}
-                disabled={submitting}
-                required
-              >
-                <option value="">Select a project…</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                    {p.project_code ? ` (${p.project_code})` : ""}
-                  </option>
-                ))}
-              </Select>
-            </div>
+            {!fixedProjectId && (
+              <div className="space-y-1.5">
+                <Label htmlFor="project_id">Project</Label>
+                <Select
+                  id="project_id"
+                  value={projectId}
+                  onChange={(e) => setProjectId(e.target.value)}
+                  disabled={submitting}
+                  required
+                >
+                  <option value="">Select a project…</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.project_code ? ` (${p.project_code})` : ""}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label htmlFor="title">Title</Label>

@@ -22,7 +22,6 @@ const NAV: NavItem[] = [
   { route: "/tasks", label: "My Tasks", live: false },
   { route: "/tenders", label: "Tenders", live: true },
   { route: "/aggregator", label: "BOQ Aggregator", live: true },
-  { route: "/team", label: "Team", live: false },
   { route: "/activity", label: "Activity", live: false },
   { route: "/users", label: "Users", live: true },
   { route: "/notifications", label: "Notifications", live: true },

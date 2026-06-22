@@ -8,11 +8,12 @@ import {
   type TenderStatus,
 } from "@/lib/validations/tender";
 import { buildComparisonMatrix } from "@/lib/comparison";
+import { rankBidsForAward } from "@/lib/award";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ComparisonMatrixTable } from "@/components/tenders/comparison-matrix";
 import { AwardPanel } from "@/components/tenders/award-panel";
-import { loadMatrixData } from "./load";
+import { loadMatrixData, loadFinalizedNegotiations } from "./load";
 
 // =============================================================================
 // Comparison Matrix page (Step 13, CLAUDE.md §12). Sr/Admin ONLY (§4(4)) — Jr,
@@ -35,6 +36,16 @@ export default async function ComparisonMatrixPage({
   const { tender, items, bids, rates } = loaded;
   const status = tender.status as TenderStatus;
   const matrix = buildComparisonMatrix({ items, bids, rates });
+
+  // Award ranks by EFFECTIVE total: a bid with a finalized negotiation uses its
+  // negotiated total, otherwise its submitted amount (CLAUDE.md §11). This can
+  // differ from the matrix's raw-bid L1 — the matrix compares the bids as
+  // submitted, the award reflects where negotiation has finished.
+  const finalized = await loadFinalizedNegotiations(supabase, params.id);
+  const awardRanking = rankBidsForAward(
+    matrix.contractors.map((c) => ({ ...c, id: c.bidId })),
+    finalized,
+  );
 
   const hasBids = bids.length > 0;
 
@@ -106,12 +117,14 @@ export default async function ComparisonMatrixPage({
         status={status}
         deadlinePassed={deadlinePassed}
         awardedBidId={tender.awarded_bid_id}
-        contractors={matrix.contractors.map((c) => ({
+        contractors={awardRanking.bids.map((c) => ({
           bidId: c.bidId,
           contractorId: c.contractorId,
           name: c.name,
           company: c.company,
-          total: c.total,
+          total: c.effectiveTotal,
+          submittedTotal: c.total,
+          negotiated: c.negotiated,
           isL1: c.isL1,
           isTie: c.isTie,
         }))}

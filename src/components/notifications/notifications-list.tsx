@@ -24,6 +24,7 @@ function hrefFor(n: Notification): string | null {
   if (!n.reference_id) return null;
   if (n.reference_type === "boq") return `/boqs/${n.reference_id}`;
   if (n.reference_type === "tender") return `/tenders/${n.reference_id}`;
+  if (n.reference_type === "project") return `/projects/${n.reference_id}`;
   return null;
 }
 

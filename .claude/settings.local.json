@@ -14,7 +14,9 @@
       "PowerShell(npx tsc --noEmit)",
       "PowerShell(npx next build)",
       "Bash(npm test *)",
-      "mcp__supabase__get_logs"
+      "mcp__supabase__get_logs",
+      "Bash(Select-String -Pattern \"client-boq-view\" -SimpleMatch)",
+      "PowerShell(npx next build 2>&1)"
     ]
   },
   "enabledMcpjsonServers": [

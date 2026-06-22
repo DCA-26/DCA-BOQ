@@ -39,18 +39,19 @@ export const ROLE_HOME: Record<Role, string> = {
 export const ROLE_ROUTES: Record<Role, string[]> = {
   admin: [
     "/dashboard", "/projects", "/boqs", "/library", "/tenders",
-    "/aggregator", "/team", "/activity", "/users", "/notifications", "/settings",
+    "/negotiations", "/aggregator", "/activity", "/users", "/notifications",
+    "/settings", "/profile",
   ],
   sr_architect: [
     "/dashboard", "/projects", "/boqs", "/library", "/tenders",
-    "/aggregator", "/team", "/notifications",
+    "/negotiations", "/aggregator", "/notifications", "/profile",
   ],
   jr_architect: [
     "/dashboard", "/projects", "/boqs", "/library", "/tasks",
-    "/tenders", "/aggregator", "/notifications",
+    "/tenders", "/aggregator", "/notifications", "/profile",
   ],
-  client: ["/dashboard", "/boqs", "/notifications"],
-  contractor: ["/dashboard", "/tenders", "/notifications"],
+  client: ["/dashboard", "/boqs", "/notifications", "/profile"],
+  contractor: ["/dashboard", "/tenders", "/notifications", "/profile"],
 };
 
 // True if a role may access a given pathname (prefix match).

@@ -2,6 +2,8 @@ import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
+  EMAIL_FROM,
+  RESEND_API_KEY,
   SITE_URL,
   SUPABASE_SERVICE_ROLE_KEY,
   SUPABASE_URL,
@@ -48,12 +50,53 @@ async function enqueueEmail(msg: EmailMessage): Promise<void> {
   }
 }
 
+// Send one message via the Resend HTTP API directly from the Next.js server.
+// Returns whether Resend accepted it. Used when RESEND_API_KEY is set in the
+// app's env — no Edge Function deploy required.
+async function sendViaResend(apiKey: string, msg: EmailMessage): Promise<boolean> {
+  try {
+    const to = Array.isArray(msg.to) ? msg.to : [msg.to];
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: EMAIL_FROM(),
+        to,
+        subject: msg.subject,
+        html: msg.html,
+        text: msg.text,
+      }),
+    });
+    if (!res.ok) {
+      console.error("sendViaResend: provider error", res.status, await res.text());
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error("sendViaResend: request failed", err);
+    return false;
+  }
+}
+
 // Best-effort email send. Returns whether the provider accepted the message.
-// In dev (no provider configured) the Edge Function returns 503 → false. On any
-// failure we enqueue the message into email_outbox so the retry cron can deliver
-// it later; either way the caller records email_sent accurately and the in-app
-// notification still stands.
+// Preferred path: dispatch directly via Resend when RESEND_API_KEY is in the
+// Next.js env. Otherwise relay through the send-email Edge Function (also
+// Resend-backed). On any failure we enqueue the message into email_outbox so the
+// retry cron can deliver it later; either way the caller records email_sent
+// accurately and the in-app notification still stands.
 export async function sendEmail(msg: EmailMessage): Promise<boolean> {
+  // Direct Resend path (no Edge Function needed).
+  const resendKey = RESEND_API_KEY();
+  if (resendKey) {
+    if (await sendViaResend(resendKey, msg)) return true;
+    await enqueueEmail(msg);
+    return false;
+  }
+
+  // Fallback: relay through the send-email Edge Function.
   let url: string;
   let key: string;
   try {
@@ -502,9 +545,9 @@ export async function notifyBidSubmitted(opts: {
 }
 
 // ---------------------------------------------------------------------------
-// Negotiation notifications (Step 12). §8's email table has NO amendment trigger,
-// so these are IN-APP ONLY (no transactional email) — we don't invent a 7th email
-// type. Both are best-effort and never throw into the resolving transaction.
+// Negotiation notifications (Step 12). In-app AND email (every notification is
+// mirrored to mail). Both are best-effort and never throw into the resolving
+// transaction.
 // ---------------------------------------------------------------------------
 
 // A contractor proposed a rate change — notify the project's owning Sr Architect.
@@ -519,6 +562,7 @@ export async function notifyAmendmentRequested(opts: {
   contractorName: string;
 }): Promise<void> {
   const ref = opts.tenderNumber ?? opts.title;
+  const link = `${SITE_URL()}/tenders/${opts.tenderId}`;
   const sr = await srArchitectRecipient(opts.projectId);
   if (!sr) return;
 
@@ -535,6 +579,24 @@ export async function notifyAmendmentRequested(opts: {
     console.error("notifyAmendmentRequested: project lookup failed", err);
   }
 
+  const { html, text } = renderEmail({
+    heading: "A contractor has requested a rate negotiation",
+    intro: `Hi ${sr.full_name}, ${opts.contractorName} has proposed a new rate during the bid window for ${projectName}.`,
+    bodyLines: [
+      `<strong>Tender:</strong> ${opts.title} (${ref})`,
+      `<strong>Item:</strong> ${opts.itemName}`,
+      "Open the tender to review the proposal and accept or decline it.",
+    ],
+    ctaLabel: "Review the request",
+    ctaUrl: link,
+  });
+  const emailSent = await sendEmail({
+    to: sr.email,
+    subject: `Rate Negotiation Requested — ${ref}`,
+    html,
+    text,
+  });
+
   await createNotification({
     userId: sr.id,
     type: "amendment_requested",
@@ -542,13 +604,14 @@ export async function notifyAmendmentRequested(opts: {
     message: `${opts.contractorName} proposed a new rate for "${opts.itemName}" on ${projectName}.`,
     referenceId: opts.tenderId,
     referenceType: "tender",
-    emailSent: false,
+    emailSent,
   });
 }
 
 // An Sr/Admin accepted or declined a proposal — notify the requesting contractor.
 // contractorId is the requester's profile id (= their auth uid), so the in-app
-// notification can be written directly without an extra lookup.
+// notification can be written directly; the email address is resolved with the
+// admin client (the acting Sr has no RLS read on the contractor's profile).
 export async function notifyAmendmentResolved(opts: {
   tenderId: string;
   tenderNumber: string | null;
@@ -559,8 +622,45 @@ export async function notifyAmendmentResolved(opts: {
   srNote: string | null;
 }): Promise<void> {
   const ref = opts.tenderNumber ?? opts.title;
+  const link = `${SITE_URL()}/tenders/${opts.tenderId}`;
   const verb = opts.decision === "accepted" ? "accepted" : "declined";
   const note = opts.srNote ? ` Note: ${opts.srNote}` : "";
+
+  // Resolve the contractor's email/name to mirror the notification to mail.
+  let contractor: { email: string; full_name: string } | null = null;
+  try {
+    const admin = createAdminClient();
+    const { data } = await admin
+      .from("profiles")
+      .select("email, full_name, is_active")
+      .eq("id", opts.contractorId)
+      .maybeSingle();
+    const p = data as { email: string; full_name: string; is_active: boolean } | null;
+    if (p && p.is_active) contractor = { email: p.email, full_name: p.full_name };
+  } catch (err) {
+    console.error("notifyAmendmentResolved: contractor lookup failed", err);
+  }
+
+  let emailSent = false;
+  if (contractor) {
+    const { html, text } = renderEmail({
+      heading: `Your rate proposal was ${verb}`,
+      intro: `Dear ${contractor.full_name}, a Senior Architect has ${verb} your proposed rate.`,
+      bodyLines: [
+        `<strong>Tender:</strong> ${opts.title} (${ref})`,
+        `<strong>Item:</strong> ${opts.itemName}`,
+        ...(opts.srNote ? [`<strong>Note:</strong> ${opts.srNote}`] : []),
+      ],
+      ctaLabel: "View the tender",
+      ctaUrl: link,
+    });
+    emailSent = await sendEmail({
+      to: contractor.email,
+      subject: `Rate Negotiation ${verb.charAt(0).toUpperCase() + verb.slice(1)} — ${ref}`,
+      html,
+      text,
+    });
+  }
 
   await createNotification({
     userId: opts.contractorId,
@@ -569,7 +669,7 @@ export async function notifyAmendmentResolved(opts: {
     message: `Your proposed rate for "${opts.itemName}" was ${verb}.${note}`,
     referenceId: opts.tenderId,
     referenceType: "tender",
-    emailSent: false,
+    emailSent,
   });
 }
 

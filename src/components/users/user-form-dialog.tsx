@@ -9,6 +9,8 @@ import { Select } from "@/components/ui/select";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Dialog, DialogHeader, DialogFooter } from "@/components/ui/dialog";
 import { ROLES, ROLE_LABELS, type Role } from "@/lib/roles";
+import { type TradeDomain } from "@/lib/validations/vendor";
+import { DomainChips } from "@/components/vendors/domain-chips";
 import { createUserAction, updateUserAction } from "@/app/(app)/users/actions";
 import type { Profile } from "@/types/database";
 
@@ -33,6 +35,18 @@ export function UserFormDialog(props: Props) {
   const [password, setPassword] = useState("");
   const [company, setCompany] = useState(user?.company_name ?? "");
   const [phone, setPhone] = useState(user?.phone ?? "");
+  const [domains, setDomains] = useState<Set<string>>(
+    new Set(user?.specializations ?? []),
+  );
+
+  function toggleDomain(d: TradeDomain) {
+    setDomains((prev) => {
+      const next = new Set(prev);
+      if (next.has(d)) next.delete(d);
+      else next.add(d);
+      return next;
+    });
+  }
 
   function reset() {
     setError(null);
@@ -43,6 +57,7 @@ export function UserFormDialog(props: Props) {
       setPassword("");
       setCompany("");
       setPhone("");
+      setDomains(new Set());
     }
   }
 
@@ -51,6 +66,7 @@ export function UserFormDialog(props: Props) {
     setError(null);
     setSubmitting(true);
 
+    const specializations = role === "contractor" ? [...domains] : [];
     const result = editing
       ? await updateUserAction({
           id: user!.id,
@@ -58,6 +74,7 @@ export function UserFormDialog(props: Props) {
           role,
           company_name: company,
           phone,
+          specializations,
         })
       : await createUserAction({
           full_name: fullName,
@@ -66,6 +83,7 @@ export function UserFormDialog(props: Props) {
           password,
           company_name: company,
           phone,
+          specializations,
         });
 
     setSubmitting(false);
@@ -197,6 +215,21 @@ export function UserFormDialog(props: Props) {
               />
             </div>
           </div>
+
+          {role === "contractor" && (
+            <div className="space-y-2">
+              <Label>Specialization / domain</Label>
+              <DomainChips
+                value={domains}
+                onToggle={toggleDomain}
+                disabled={submitting}
+              />
+              <p className="text-xs text-muted-foreground">
+                Trade domains this contractor works in — used to filter vendors
+                when inviting them to a tender.
+              </p>
+            </div>
+          )}
 
           <DialogFooter>
             <Button

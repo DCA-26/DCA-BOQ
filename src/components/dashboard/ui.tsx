@@ -2,6 +2,11 @@ import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+// The status pie chart is interactive (click a slice/legend to drill in), so it
+// lives in its own client component; re-exported here so the dashboards keep a
+// single import surface for these presentational pieces.
+export { DonutChart, type DonutSegment } from "./donut-chart";
+
 // =============================================================================
 // Shared, server-safe presentational pieces for the role dashboards (Step 15).
 // No "use client" — these are pure render helpers used by the per-role server

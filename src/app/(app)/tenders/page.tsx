@@ -1,72 +1,17 @@
-import Link from "next/link";
 import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { formatDate } from "@/lib/format";
-import {
-  TENDER_STATUS_LABELS,
-  type TenderStatus,
-} from "@/lib/validations/tender";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { TenderCreateDialog } from "@/components/tenders/tender-create-dialog";
+import {
+  TendersBrowser,
+  type TenderRow,
+} from "@/components/tenders/tenders-browser";
 
 export const metadata = { title: "Tenders — DCA ERP" };
 
-type BadgeVariant = "default" | "secondary" | "success" | "muted" | "destructive";
-const STATUS_VARIANT: Record<TenderStatus, BadgeVariant> = {
-  draft: "muted",
-  published: "default",
-  under_evaluation: "secondary",
-  awarded: "success",
-  cancelled: "destructive",
-};
-
-type TenderRow = {
-  id: string;
-  tender_number: string | null;
-  title: string;
-  status: TenderStatus;
-  submission_deadline: string | null;
-  updated_at: string;
-  project: { name: string } | null;
-};
-
-function TenderCard({ t }: { t: TenderRow }) {
-  return (
-    <Link href={`/tenders/${t.id}`} className="group">
-      <Card className="h-full transition-colors group-hover:border-foreground/30">
-        <CardHeader>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <CardTitle className="truncate text-base">{t.title}</CardTitle>
-              <CardDescription className="font-mono text-xs">
-                {t.tender_number ?? "—"}
-              </CardDescription>
-            </div>
-            <Badge variant={STATUS_VARIANT[t.status]}>
-              {TENDER_STATUS_LABELS[t.status]}
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-1 text-sm text-muted-foreground">
-          <div className="truncate">{t.project?.name ?? "—"}</div>
-          <div className="text-xs">
-            {t.submission_deadline
-              ? `Deadline ${formatDate(t.submission_deadline)}`
-              : `Updated ${formatDate(t.updated_at)}`}
-          </div>
-        </CardContent>
-      </Card>
-    </Link>
-  );
-}
+const TENDER_SELECT =
+  "id, tender_number, title, status, submission_deadline, updated_at, project:projects!project_id(name), boq:boqs!boq_id(title, boq_number)";
 
 // Tenders. Internal staff see RLS-scoped tenders for their projects + can raise
 // new ones. Contractors see only the tenders they've been invited to (published
@@ -84,9 +29,7 @@ export default async function TendersPage() {
   if (profile.role === "contractor") {
     const { data, error } = await supabase
       .from("tenders")
-      .select(
-        "id, tender_number, title, status, submission_deadline, updated_at, project:projects!project_id(name)",
-      )
+      .select(TENDER_SELECT)
       .in("status", ["published", "under_evaluation", "awarded"])
       .order("submission_deadline", { ascending: true });
     const tenders = (data as TenderRow[] | null) ?? [];
@@ -113,11 +56,7 @@ export default async function TendersPage() {
             </CardContent>
           </Card>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {tenders.map((t) => (
-              <TenderCard key={t.id} t={t} />
-            ))}
-          </div>
+          <TendersBrowser tenders={tenders} />
         )}
       </div>
     );
@@ -126,9 +65,7 @@ export default async function TendersPage() {
   // ---- Internal ----
   const { data, error } = await supabase
     .from("tenders")
-    .select(
-      "id, tender_number, title, status, submission_deadline, updated_at, project:projects!project_id(name)",
-    )
+    .select(TENDER_SELECT)
     .order("updated_at", { ascending: false });
   const tenders = (data as TenderRow[] | null) ?? [];
 
@@ -176,11 +113,7 @@ export default async function TendersPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {tenders.map((t) => (
-            <TenderCard key={t.id} t={t} />
-          ))}
-        </div>
+        <TendersBrowser tenders={tenders} />
       )}
     </div>
   );

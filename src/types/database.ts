@@ -11,6 +11,8 @@ export interface Profile {
   role: Role;
   company_name: string | null;
   phone: string | null;
+  // Contractor trade domains (boq_type values). Empty for non-contractors.
+  specializations: string[];
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -177,6 +179,34 @@ export interface BoqAmendment {
   sr_response_note: string | null;
   created_at: string;
   resolved_at: string | null;
+}
+
+// Internal post-bid negotiation (migration 20260617000001). Admin + Sr. Architect
+// negotiate a chosen SUBMITTED bid down; the original bid is left untouched. The
+// per-item negotiated_amount is computed in the DB (negotiated_rate × quantity).
+export interface TenderNegotiation {
+  id: string;
+  tender_id: string;
+  bid_id: string;
+  status: string;
+  overall_discount_pct: number;
+  overall_discount_amount: number;
+  notes: string | null;
+  created_by: string | null;
+  finalized_by: string | null;
+  finalized_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TenderNegotiationItem {
+  id: string;
+  negotiation_id: string;
+  bid_item_id: string;
+  boq_item_id: string;
+  negotiated_rate: number;
+  negotiated_amount: number;
+  remarks: string | null;
 }
 
 // Money columns (amount/gst_amount/total_with_gst) are GENERATED in the DB and

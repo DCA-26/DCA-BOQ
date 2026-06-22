@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -9,23 +9,25 @@ import {
   BookOpen,
   Building2,
   ChevronLeft,
+  ChevronRight,
   FileText,
   FolderKanban,
   Gavel,
+  Handshake,
   HelpCircle,
-  Layers,
   LayoutDashboard,
   ListChecks,
   LogOut,
   Menu,
   Settings,
+  User,
   UserCog,
-  Users,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { HelpTour } from "@/components/help/help-tour";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { ROLE_ROUTES, type Role } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 
@@ -46,8 +48,7 @@ const NAV: NavItem[] = [
   { route: "/library", label: "BOQ Library", icon: BookOpen, live: true },
   { route: "/tasks", label: "My Tasks", icon: ListChecks, live: false },
   { route: "/tenders", label: "Tenders", icon: Gavel, live: true },
-  { route: "/aggregator", label: "BOQ Aggregator", icon: Layers, live: true },
-  { route: "/team", label: "Team", icon: Users, live: false },
+  { route: "/negotiations", label: "Negotiations", icon: Handshake, live: true },
   { route: "/activity", label: "Activity", icon: Activity, live: true },
   { route: "/users", label: "Users", icon: UserCog, live: true },
   { route: "/notifications", label: "Notifications", icon: Bell, live: true },
@@ -63,12 +64,14 @@ export function Sidebar({
   role,
   roleLabel,
   fullName,
+  userId,
   unreadCount = 0,
   logoUrl = null,
 }: {
   role: Role;
   roleLabel: string;
   fullName: string;
+  userId?: string;
   unreadCount?: number;
   logoUrl?: string | null;
 }) {
@@ -78,6 +81,62 @@ export function Sidebar({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+
+  // Live unread-notification badge. Seeded from the server-rendered count, then
+  // kept current by a realtime subscription on this user's `notifications` rows.
+  // The same `count`/`pulse` state drives every place the badge renders — the
+  // desktop rail (number + collapsed dot) and the mobile drawer — so a new
+  // arrival pings the whole sidebar at once.
+  const [count, setCount] = useState(unreadCount);
+  const [pulse, setPulse] = useState(false);
+  const prevCount = useRef(unreadCount);
+
+  // Re-seed if the server prop changes (e.g. a navigation re-renders the shell).
+  useEffect(() => {
+    setCount(unreadCount);
+    prevCount.current = unreadCount;
+  }, [unreadCount]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const supabase = createClient();
+
+    // Refetch the exact unread count (RLS-scoped) on any change, so reads,
+    // bulk "mark all read", and deletes all stay accurate — not just inserts.
+    async function refresh() {
+      const { count: c } = await supabase
+        .from("notifications")
+        .select("id", { count: "exact", head: true })
+        .eq("is_read", false);
+      const next = c ?? 0;
+      setCount(next);
+      if (next > prevCount.current) {
+        setPulse(true);
+        window.setTimeout(() => setPulse(false), 2500);
+      }
+      prevCount.current = next;
+    }
+
+    const channel = supabase
+      .channel(`notif-badge-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "notifications",
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void refresh();
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [userId]);
 
   const allowed = new Set(ROLE_ROUTES[role]);
   const items = NAV.filter((i) => allowed.has(i.route));
@@ -149,7 +208,7 @@ export function Sidebar({
             );
           }
           const active = isActive(pathname, item.route);
-          const showBadge = item.route === "/notifications" && unreadCount > 0;
+          const showBadge = item.route === "/notifications" && count > 0;
           return (
             <Link
               key={item.route}
@@ -174,13 +233,23 @@ export function Sidebar({
                   )}
                 />
                 {showBadge && !showText && (
-                  <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-primary" />
+                  <span className="absolute -right-1 -top-1 flex h-2 w-2">
+                    {pulse && (
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-600 opacity-75" />
+                    )}
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-red-600" />
+                  </span>
                 )}
               </span>
               {showText && <span className="flex-1 truncate">{item.label}</span>}
               {showBadge && showText && (
-                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground">
-                  {unreadCount > 99 ? "99+" : unreadCount}
+                <span
+                  className={cn(
+                    "inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-xs font-semibold text-white",
+                    pulse && "animate-pulse ring-2 ring-red-500/40",
+                  )}
+                >
+                  {count > 99 ? "99+" : count}
                 </span>
               )}
             </Link>
@@ -194,13 +263,19 @@ export function Sidebar({
     return (
       <div className="border-t border-white/10 p-3">
         <div
+          title={!showText ? `${fullName} · ${roleLabel}` : undefined}
           className={cn(
-            "flex items-center gap-3 rounded-md px-2 py-2",
+            "flex items-center gap-3 rounded-lg px-2 py-2",
+            showText && "bg-white/5",
             !showText && "justify-center px-0",
           )}
         >
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-700 text-sm font-semibold text-white">
+          <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary to-primary/60 text-sm font-semibold text-primary-foreground ring-2 ring-white/10">
             {initial}
+            <span
+              className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-neutral-900 bg-emerald-500"
+              aria-hidden
+            />
           </span>
           {showText && (
             <span className="min-w-0 flex-1">
@@ -213,6 +288,18 @@ export function Sidebar({
             </span>
           )}
         </div>
+        <Link
+          href="/profile"
+          onClick={() => setMobileOpen(false)}
+          title={!showText ? "My profile" : undefined}
+          className={cn(
+            "mt-1 flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-slate-300 transition-colors hover:bg-white/5 hover:text-white",
+            !showText && "justify-center",
+          )}
+        >
+          <User className="h-[18px] w-[18px] shrink-0" />
+          {showText && <span>My profile</span>}
+        </Link>
         <button
           type="button"
           onClick={() => {
@@ -256,25 +343,32 @@ export function Sidebar({
       >
         <div className="relative flex items-center">
           <Brand showText={!collapsed} />
+          {/* Collapse control — only when expanded, pinned to the right so it
+              never sits over the brand. The expand control lives below (collapsed). */}
+          {!collapsed && (
+            <button
+              type="button"
+              onClick={() => setCollapsed(true)}
+              aria-label="Collapse sidebar"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+        {/* Collapsed: a distinct, full-width expand button (no overlap with the logo). */}
+        {collapsed && (
           <button
             type="button"
-            onClick={() => setCollapsed((c) => !c)}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className={cn(
-              "absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white",
-              collapsed && "right-1/2 translate-x-1/2",
-            )}
+            onClick={() => setCollapsed(false)}
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+            className="mx-auto mb-1 flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white"
           >
-            <ChevronLeft
-              className={cn(
-                "h-4 w-4 transition-transform",
-                collapsed && "rotate-180",
-              )}
-            />
+            <ChevronRight className="h-4 w-4" />
           </button>
-        </div>
+        )}
         <NavLinks showText={!collapsed} />
-        <UserFooter showText={!collapsed} />
       </aside>
 
       {/* ---- Mobile top bar ---- */}
@@ -293,6 +387,9 @@ export function Sidebar({
           </span>
           <span className="text-sm font-semibold">BOQ Suite</span>
         </Link>
+        <div className="ml-auto">
+          <ThemeToggle variant="dark" />
+        </div>
       </div>
 
       {/* ---- Mobile drawer ---- */}

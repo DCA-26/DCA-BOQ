@@ -1,6 +1,10 @@
 import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { type BoqStatus, type BoqType } from "@/lib/validations/boq";
+import {
+  BOQ_STATUS_LABELS,
+  type BoqStatus,
+  type BoqType,
+} from "@/lib/validations/boq";
 import { Card, CardContent } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { BoqCreateDialog } from "@/components/boqs/boq-create-dialog";
@@ -23,8 +27,12 @@ type BoqRow = {
 // projects, Jr = assigned projects). Clients see their own dispatched BOQs in a
 // clean, read-only portal list (RLS only returns client_review/client_revision/
 // client_approved rows matched on their email).
-export default async function BoqsPage() {
-  const { profile } = await requireRole([
+export default async function BoqsPage({
+  searchParams,
+}: {
+  searchParams?: { status?: string };
+}) {
+  const { userId, profile } = await requireRole([
     "admin",
     "sr_architect",
     "jr_architect",
@@ -33,12 +41,23 @@ export default async function BoqsPage() {
 
   const supabase = createClient();
 
-  const { data, error } = await supabase
+  // Optional status filter (used by dashboard KPI deep-links). Only honour a
+  // value that's a real BOQ status; anything else is ignored (full list).
+  const statusFilter =
+    searchParams?.status && searchParams.status in BOQ_STATUS_LABELS
+      ? (searchParams.status as BoqStatus)
+      : null;
+
+  let query = supabase
     .from("boqs")
     .select(
       "id, boq_number, title, boq_type, status, grand_total, updated_at, project:projects!project_id(name, project_code)",
     )
     .order("updated_at", { ascending: false });
+  if (statusFilter) query = query.eq("status", statusFilter);
+  if (profile.role === "jr_architect") query = query.eq("created_by", userId);
+
+  const { data, error } = await query;
 
   const boqs = (data as BoqRow[] | null) ?? [];
 
@@ -88,7 +107,20 @@ export default async function BoqsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">BOQs</h1>
           <p className="text-muted-foreground">
-            Bills of Quantities across your projects.
+            {statusFilter ? (
+              <>
+                Filtered to{" "}
+                <span className="font-medium text-foreground">
+                  {BOQ_STATUS_LABELS[statusFilter]}
+                </span>{" "}
+                ·{" "}
+                <a href="/boqs" className="underline hover:text-foreground">
+                  Clear
+                </a>
+              </>
+            ) : (
+              "Bills of Quantities across your projects."
+            )}
           </p>
         </div>
         <BoqCreateDialog projects={projects} />
@@ -105,7 +137,9 @@ export default async function BoqsPage() {
       {boqs.length === 0 && !error ? (
         <Card>
           <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            No BOQs yet. Click “New BOQ” to start your first one.
+            {statusFilter
+              ? `No BOQs in “${BOQ_STATUS_LABELS[statusFilter]}”.`
+              : "No BOQs yet. Click “New BOQ” to start your first one."}
           </CardContent>
         </Card>
       ) : (

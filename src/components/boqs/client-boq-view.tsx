@@ -192,48 +192,21 @@ export function ClientBoqView({
         </div>
       )}
 
-      {/* Sections + items */}
-      <div className="space-y-5">
+      {/* Sections + items — Excel-style tables */}
+      <div className="space-y-6">
         {grouped.map(({ section, items: secItems }) => (
-          <Card key={section.id}>
-            <CardHeader>
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <CardTitle className="text-base">
-                    {section.section_name}
-                  </CardTitle>
-                  <CardDescription>{section.section_type}</CardDescription>
-                </div>
-                <div className="text-right">
-                  <div className="text-xs text-muted-foreground">
-                    Section total
-                  </div>
-                  <div className="font-medium">
-                    {formatINR(section.section_total)}
-                  </div>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {secItems.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No items.</p>
-              ) : (
-                secItems.map((it) => (
-                  <ItemRow
-                    key={it.id}
-                    item={it}
-                    revise={mode === "revise"}
-                    remark={remarks[it.id] ?? ""}
-                    onRemarkChange={(v) =>
-                      setRemarks((prev) => ({ ...prev, [it.id]: v }))
-                    }
-                    existingRemark={existingRemarks[it.id]}
-                    busy={busy}
-                  />
-                ))
-              )}
-            </CardContent>
-          </Card>
+          <SectionTable
+            key={section.id}
+            section={section}
+            items={secItems}
+            revise={mode === "revise"}
+            remarks={remarks}
+            onRemarkChange={(id, v) =>
+              setRemarks((prev) => ({ ...prev, [id]: v }))
+            }
+            existingRemarks={existingRemarks}
+            busy={busy}
+          />
         ))}
       </div>
 
@@ -403,88 +376,155 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ItemRow({
-  item,
+// One section rendered as an Excel-like table: bordered header row, one line per
+// item, and a footer carrying the section total. In revise mode a trailing
+// "Remark" column appears with a per-item input so the client can mark exactly
+// which lines need changing.
+function SectionTable({
+  section,
+  items,
   revise,
-  remark,
+  remarks,
   onRemarkChange,
-  existingRemark,
+  existingRemarks,
   busy,
 }: {
-  item: BoqItem;
+  section: ClientSection;
+  items: BoqItem[];
   revise: boolean;
-  remark: string;
-  onRemarkChange: (v: string) => void;
-  existingRemark?: string;
+  remarks: Record<string, string>;
+  onRemarkChange: (id: string, v: string) => void;
+  existingRemarks: Record<string, string>;
   busy: boolean;
 }) {
-  const isArea = item.length != null && item.width != null;
+  // #, Item, Unit, Qty, Rate, Amount, GST, Total = 8 columns before the total.
+  const colsBeforeTotal = 7;
+  const totalCols = revise ? 9 : 8;
+
   return (
-    <div className="rounded-md border p-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="font-medium">{item.item_name}</div>
-          {item.short_description && (
-            <div className="text-xs text-muted-foreground">
-              {item.short_description}
-            </div>
-          )}
+    <div className="overflow-hidden rounded-lg border">
+      {/* Section header bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2.5">
+        <div>
+          <div className="font-semibold">{section.section_name}</div>
+          <div className="text-xs text-muted-foreground">
+            {section.section_type}
+          </div>
         </div>
-        <div className="text-right font-medium">
-          {formatINR(item.total_with_gst)}
+        <div className="text-right">
+          <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
+            Section total
+          </div>
+          <div className="font-semibold">
+            {formatINR(section.section_total)}
+          </div>
         </div>
       </div>
 
-      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground sm:grid-cols-4">
-        <Cell label={isArea ? "Area" : "Qty"}>
-          {isArea
-            ? `${item.length} × ${item.width} ${item.unit}`
-            : `${item.quantity} ${item.unit}`}
-        </Cell>
-        <Cell label="Rate">{formatINR(item.architect_rate, true)}</Cell>
-        <Cell label={`GST (${item.gst_percent}%)`}>
-          {formatINR(item.gst_amount)}
-        </Cell>
-        <Cell label="Amount">{formatINR(item.amount)}</Cell>
-      </dl>
-
-      {/* Existing remark the client already submitted (read-only). */}
-      {!revise && existingRemark && (
-        <div className="mt-2 rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
-          <span className="font-medium">Your remark:</span> {existingRemark}
-        </div>
-      )}
-
-      {/* Revision mode: per-item remark input. */}
-      {revise && (
-        <div className="mt-2">
-          <Textarea
-            value={remark}
-            onChange={(e) => onRemarkChange(e.target.value)}
-            placeholder="Remark for this item (optional)"
-            rows={2}
-            disabled={busy}
-            className="text-sm"
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Cell({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div>
-      <dt className="text-[11px] uppercase tracking-wide text-muted-foreground/70">
-        {label}
-      </dt>
-      <dd className="text-foreground">{children}</dd>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[760px] border-collapse text-sm">
+          <thead>
+            <tr className="border-b bg-muted/20 text-left text-[11px] uppercase tracking-wide text-muted-foreground [&>th]:border-r [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium last:[&>th]:border-r-0">
+              <th className="w-10 text-center">#</th>
+              <th>Item</th>
+              <th className="text-center">Unit</th>
+              <th className="text-right">Qty</th>
+              <th className="text-right">Rate</th>
+              <th className="text-right">Amount</th>
+              <th className="text-right">GST</th>
+              <th className="text-right">Total</th>
+              {revise && <th className="min-w-[200px]">Remark</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {items.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={totalCols}
+                  className="px-3 py-4 text-center text-muted-foreground"
+                >
+                  No items.
+                </td>
+              </tr>
+            ) : (
+              items.map((it, idx) => {
+                const isArea = it.length != null && it.width != null;
+                return (
+                  <tr
+                    key={it.id}
+                    className="border-b align-top last:border-b-0 [&>td]:border-r [&>td]:px-3 [&>td]:py-2 last:[&>td]:border-r-0"
+                  >
+                    <td className="text-center text-muted-foreground">
+                      {idx + 1}
+                    </td>
+                    <td>
+                      <div className="font-medium text-foreground">
+                        {it.item_name}
+                      </div>
+                      {it.short_description && (
+                        <div className="text-xs text-muted-foreground">
+                          {it.short_description}
+                        </div>
+                      )}
+                      {/* Remark the client already submitted (read-only). */}
+                      {!revise && existingRemarks[it.id] && (
+                        <div className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">
+                          <span className="font-medium">Your remark:</span>{" "}
+                          {existingRemarks[it.id]}
+                        </div>
+                      )}
+                    </td>
+                    <td className="text-center">{it.unit}</td>
+                    <td className="text-right tabular-nums">
+                      {isArea
+                        ? `${it.length} × ${it.width}`
+                        : it.quantity}
+                    </td>
+                    <td className="text-right tabular-nums">
+                      {formatINR(it.architect_rate, true)}
+                    </td>
+                    <td className="text-right tabular-nums">
+                      {formatINR(it.amount)}
+                    </td>
+                    <td className="whitespace-nowrap text-right tabular-nums">
+                      {formatINR(it.gst_amount)}
+                      <span className="ml-1 text-[10px] text-muted-foreground">
+                        ({it.gst_percent}%)
+                      </span>
+                    </td>
+                    <td className="text-right font-medium tabular-nums">
+                      {formatINR(it.total_with_gst)}
+                    </td>
+                    {revise && (
+                      <td>
+                        <Textarea
+                          value={remarks[it.id] ?? ""}
+                          onChange={(e) => onRemarkChange(it.id, e.target.value)}
+                          placeholder="Optional"
+                          rows={2}
+                          disabled={busy}
+                          className="min-w-[180px] text-sm"
+                        />
+                      </td>
+                    )}
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+          <tfoot>
+            <tr className="border-t bg-muted/20 font-medium [&>td]:px-3 [&>td]:py-2">
+              <td colSpan={colsBeforeTotal} className="text-right">
+                Section total
+              </td>
+              <td className="text-right tabular-nums">
+                {formatINR(section.section_total)}
+              </td>
+              {revise && <td />}
+            </tr>
+          </tfoot>
+        </table>
+      </div>
     </div>
   );
 }

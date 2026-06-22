@@ -11,6 +11,8 @@ import {
   awardTenderSchema,
   type TenderStatus,
 } from "@/lib/validations/tender";
+import { rankBidsForAward } from "@/lib/award";
+import { loadFinalizedNegotiations } from "./[id]/matrix/load";
 
 // =============================================================================
 // Award L1 (Step 14, CLAUDE.md §11 + §8). A Senior Architect / Admin closes a
@@ -25,16 +27,15 @@ import {
 //   • source status published | under_evaluation (not already awarded/cancelled)
 //   • the submission deadline has passed (all bids are in before we pick L1)
 //   • the chosen bid is SUBMITTED, belongs to this tender, and is the lowest
-//     total (L1) — or one of the tied-lowest, which the Sr selects manually (§12)
+//     EFFECTIVE total (L1) — negotiated total where a finalized negotiation
+//     exists, else the submitted amount — or one of the tied-lowest, which the
+//     Sr selects manually (§12)
 // RLS (manages_tender) is the real boundary on the tenders UPDATE; we re-check
 // here for friendly errors + the L1 constraint the DB doesn't know about.
 // =============================================================================
 
 export type ActionResult = { ok: true } | { ok: false; error: string };
 type DbClient = ReturnType<typeof createClient>;
-
-// vendor_bids.total_quoted_amount is numeric(14,2); compare on paise.
-const TIE_EPSILON = 0.005;
 
 function friendly(message: string): string {
   const m = message.toLowerCase();
@@ -183,17 +184,26 @@ export async function awardTenderAction(input: unknown): Promise<ActionResult> {
     return { ok: false, error: "There are no submitted bids to award." };
   }
 
-  const chosen = bids.find((b) => b.id === bid_id);
+  // Rank by EFFECTIVE total: a bid with a finalized negotiation is ranked on its
+  // negotiated total, otherwise on the submitted amount (CLAUDE.md §11). L1 is the
+  // lowest effective total. Award stays a manual choice — this only constrains it
+  // to the lowest qualifying bid (or one of the tied-lowest).
+  const finalized = await loadFinalizedNegotiations(supabase, id);
+  const ranked = rankBidsForAward(
+    bids.map((b) => ({ id: b.id, total: b.total_quoted_amount, contractor_id: b.contractor_id })),
+    finalized,
+  );
+
+  const chosen = ranked.bids.find((b) => b.id === bid_id);
   if (!chosen) {
     return { ok: false, error: "That bid is not a submitted bid on this tender." };
   }
 
-  // L1 constraint: the chosen bid must be the lowest total (within a paise).
-  const minTotal = Math.min(...bids.map((b) => b.total_quoted_amount));
-  if (chosen.total_quoted_amount - minTotal > TIE_EPSILON) {
+  // L1 constraint: the chosen bid must be the lowest effective total (within a paise).
+  if (!chosen.isL1) {
     return {
       ok: false,
-      error: "You can only award the lowest bid (L1).",
+      error: "You can only award the lowest bid (L1) by negotiated total.",
     };
   }
 

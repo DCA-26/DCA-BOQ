@@ -22,3 +22,13 @@ export const SUPABASE_SERVICE_ROLE_KEY = () =>
 
 export const SITE_URL = () =>
   process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+
+// Transactional email (Resend). Both optional. When RESEND_API_KEY is present in
+// the Next.js server env, sendEmail() dispatches directly via the Resend HTTP API
+// (no Edge Function deploy needed). When absent, it falls back to the send-email
+// Edge Function relay. Server-only — never import from client components.
+export const RESEND_API_KEY = (): string | undefined => process.env.RESEND_API_KEY;
+
+export const EMAIL_FROM = (): string =>
+  process.env.EMAIL_FROM ??
+  "Design Consultant Architect (DCA) <noreply@dcaarchitects.com>";

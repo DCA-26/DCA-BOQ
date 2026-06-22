@@ -10,6 +10,7 @@ import {
   removeTeamMemberSchema,
 } from "@/lib/validations/project";
 import { logActivity } from "@/lib/audit";
+import { createNotification } from "@/lib/notifications";
 
 // Result shape returned to client components. Never leak SQL/stack traces —
 // only friendly, specific messages (CLAUDE.md §10).
@@ -166,6 +167,13 @@ export async function addTeamMemberAction(
 
   if (error) return { ok: false, error: friendly(error.message) };
 
+  const { data: project } = await supabase
+    .from("projects")
+    .select("project_name")
+    .eq("id", project_id)
+    .maybeSingle();
+  const projectName = project?.project_name ?? "a project";
+
   await logActivity(supabase, {
     action: "team_member_added",
     performedBy: userId,
@@ -174,6 +182,15 @@ export async function addTeamMemberAction(
     entityId: user_id,
     projectId: project_id,
     details: `Added ${member.full_name} to the team`,
+  });
+
+  await createNotification({
+    userId: user_id,
+    type: "assignment",
+    title: `You've been added to ${projectName}`,
+    message: `${profile.full_name} added you to the project team.`,
+    referenceId: project_id,
+    referenceType: "project",
   });
 
   revalidatePath(`/projects/${project_id}`);
@@ -220,6 +237,13 @@ export async function removeTeamMemberAction(
     return { ok: false, error: "You don't have permission to do that." };
   }
 
+  const { data: project } = await supabase
+    .from("projects")
+    .select("project_name")
+    .eq("id", project_id)
+    .maybeSingle();
+  const projectName = project?.project_name ?? "a project";
+
   await logActivity(supabase, {
     action: "team_member_removed",
     performedBy: userId,
@@ -229,6 +253,17 @@ export async function removeTeamMemberAction(
     projectId: project_id,
     details: removedName ? `Removed ${removedName} from the team` : "Removed a team member",
   });
+
+  if (removedUserId) {
+    await createNotification({
+      userId: removedUserId,
+      type: "removal",
+      title: `You've been removed from ${projectName}`,
+      message: `${profile.full_name} removed you from the project team.`,
+      referenceId: project_id,
+      referenceType: "project",
+    });
+  }
 
   revalidatePath(`/projects/${project_id}`);
   return { ok: true };

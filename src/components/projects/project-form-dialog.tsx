@@ -172,7 +172,7 @@ export function ProjectFormDialog(props: Props) {
 
             {canChooseOwner && (
               <div className="space-y-1.5">
-                <Label htmlFor="owner">Owner (Senior Architect)</Label>
+                <Label htmlFor="owner">Lead (Senior Architect)</Label>
                 <Select
                   id="owner"
                   value={ownerId}
@@ -181,7 +181,7 @@ export function ProjectFormDialog(props: Props) {
                   required
                 >
                   <option value="" disabled>
-                    Select an owner…
+                    Select a lead…
                   </option>
                   {srArchitects.map((a) => (
                     <option key={a.id} value={a.id}>

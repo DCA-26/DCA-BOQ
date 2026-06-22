@@ -16,7 +16,11 @@
       "PowerShell(npm test 2>&1)",
       "Bash(Select-Object -Last 15)",
       "mcp__supabase__list_migrations",
-      "Bash(git rm *)"
+      "Bash(git rm *)",
+      "PowerShell(Get-NetTCPConnection -LocalPort 3000 -State Listen | Select-Object -First 1 OwningProcess | ForEach-Object { Get-Process -Id $_.OwningProcess | Select-Object Id, ProcessName, Path })",
+      "PowerShell(Stop-Process -Id 1192 -Force)",
+      "PowerShell($c = Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue; if \\($c\\) { \"LISTENING pid=$\\($c.OwningProcess\\)\" } else { \"nothing on 3000\" })",
+      "Bash(echo \"exit:$?\")"
     ]
   }
 }

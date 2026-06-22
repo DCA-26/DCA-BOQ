@@ -4,6 +4,10 @@ import type {
   MatrixItemInput,
   MatrixRateInput,
 } from "@/lib/comparison";
+import {
+  buildFinalizedNegotiations,
+  type FinalizedNegotiation,
+} from "@/lib/award";
 
 // =============================================================================
 // Shared data loader for the Comparison Matrix (Step 13). Used by BOTH the matrix
@@ -199,4 +203,37 @@ export async function loadMatrixData(
     bids,
     rates,
   };
+}
+
+// Finalized internal negotiations for a tender, folded to per-bid totals. Used to
+// rank bids for award by their negotiated total (CLAUDE.md §11). DRAFT
+// negotiations are deliberately excluded — only a finalized one moves a bid's
+// effective total. RLS scopes tender_negotiations(_items) to admin/sr with
+// project access, so a non-privileged caller simply gets an empty map.
+export async function loadFinalizedNegotiations(
+  supabase: DbClient,
+  tenderId: string,
+): Promise<Map<string, FinalizedNegotiation>> {
+  const { data: negRows } = await supabase
+    .from("tender_negotiations")
+    .select("id, bid_id, overall_discount_amount")
+    .eq("tender_id", tenderId)
+    .eq("status", "finalized");
+  const negotiations =
+    (negRows as
+      | { id: string; bid_id: string; overall_discount_amount: number }[]
+      | null) ?? [];
+  if (negotiations.length === 0) return new Map();
+
+  const { data: itemRows } = await supabase
+    .from("tender_negotiation_items")
+    .select("negotiation_id, negotiated_amount")
+    .in(
+      "negotiation_id",
+      negotiations.map((n) => n.id),
+    );
+  const items =
+    (itemRows as { negotiation_id: string; negotiated_amount: number }[] | null) ?? [];
+
+  return buildFinalizedNegotiations(negotiations, items);
 }

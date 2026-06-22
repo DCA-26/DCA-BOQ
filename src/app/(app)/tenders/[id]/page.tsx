@@ -195,15 +195,20 @@ export default async function TenderDetailPage({
           </Link>
         </div>
 
+        {tender.project?.name && (
+          <h1 className="text-2xl font-bold tracking-tight text-primary">
+            {tender.project.name}
+          </h1>
+        )}
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-bold tracking-tight">{tender.title}</h1>
+          <h2 className="text-lg font-semibold tracking-tight">{tender.title}</h2>
           <Badge variant={STATUS_VARIANT[status]}>
             {TENDER_STATUS_LABELS[status]}
           </Badge>
         </div>
         <p className="text-sm text-muted-foreground">
           <span className="font-mono">{tender.tender_number ?? "—"}</span>
-          {tender.project?.name ? ` · ${tender.project.name}` : ""}
+          {tender.project?.project_code ? ` · ${tender.project.project_code}` : ""}
         </p>
 
         {status === "awarded" &&
@@ -345,7 +350,7 @@ export default async function TenderDetailPage({
         .order("invited_at", { ascending: true }),
       supabase
         .from("profiles")
-        .select("id, full_name, email, company_name")
+        .select("id, full_name, email, company_name, specializations")
         .eq("role", "contractor")
         .eq("is_active", true)
         .order("full_name", { ascending: true }),
@@ -446,68 +451,93 @@ export default async function TenderDetailPage({
         </Link>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-2xl font-bold tracking-tight">{tender.title}</h1>
-        <Badge variant={STATUS_VARIANT[status]}>
-          {TENDER_STATUS_LABELS[status]}
-        </Badge>
-      </div>
-      <p className="text-sm text-muted-foreground">
-        <span className="font-mono">{tender.tender_number ?? "—"}</span>
-        {tender.project?.name ? ` · ${tender.project.name}` : ""}
-      </p>
+      <div className="flex flex-col gap-4 border-b pb-5 lg:flex-row lg:items-start lg:justify-between">
+        <div className="space-y-1.5">
+          {tender.project?.name && (
+            <h1 className="text-2xl font-bold tracking-tight text-primary">
+              {tender.project.name}
+            </h1>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-medium text-foreground">{tender.title}</h2>
+            <Badge variant={STATUS_VARIANT[status]}>
+              {TENDER_STATUS_LABELS[status]}
+            </Badge>
+          </div>
+          <p className="font-mono text-xs text-muted-foreground">
+            {tender.tender_number ?? "—"}
+            {tender.project?.project_code ? ` · ${tender.project.project_code}` : ""}
+          </p>
+        </div>
 
-      {canResolveAmendments &&
-        ["published", "under_evaluation", "awarded"].includes(status) && (
-          <Link
-            href={`/tenders/${tender.id}/matrix`}
-            className="inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-4 text-sm font-medium ring-offset-background transition-colors hover:bg-accent hover:text-accent-foreground"
-          >
-            Open comparison matrix →
-          </Link>
-        )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Tender details</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          <Detail
-            label="Source BOQ"
-            value={sourceBoq ? `${sourceBoq.title} (${sourceBoq.boq_number ?? "—"})` : "—"}
-          />
-          {sourceBoq && (
-            <div className="text-right">
+        {canResolveAmendments &&
+          ["published", "under_evaluation", "awarded"].includes(status) && (
+            <div className="flex shrink-0 flex-wrap gap-2">
               <Link
-                href={`/boqs/${sourceBoq.id}`}
-                className="text-sm text-primary underline-offset-4 hover:underline"
+                href={`/tenders/${tender.id}/matrix`}
+                className="inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-4 text-sm font-medium ring-offset-background transition-colors hover:bg-accent hover:text-accent-foreground"
               >
-                Open BOQ · {formatINR(sourceBoq.grand_total)}
+                Open comparison matrix →
+              </Link>
+              <Link
+                href={`/negotiations/${tender.id}`}
+                className="inline-flex h-9 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground ring-offset-background transition-colors hover:bg-primary/90"
+              >
+                Negotiate bids →
               </Link>
             </div>
           )}
-          <Detail
-            label="Submission deadline"
-            value={tender.submission_deadline ? formatDate(tender.submission_deadline) : "Not set"}
-          />
-          <Detail
-            label="Site visit required"
-            value={tender.site_visit_required ? "Yes" : "No"}
-          />
-          <Detail
-            label="Bid bond required"
-            value={
-              tender.bid_bond_required
-                ? tender.bid_bond_amount != null
-                  ? formatINR(tender.bid_bond_amount)
-                  : "Yes"
-                : "No"
-            }
-          />
-          {tender.description && (
-            <p className="pt-2 text-sm text-muted-foreground">{tender.description}</p>
-          )}
-        </CardContent>
+      </div>
+
+      <Card>
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 p-6 [&::-webkit-details-marker]:hidden">
+            <span className="text-base font-semibold leading-none tracking-tight">
+              Tender details
+            </span>
+            <span className="text-sm text-muted-foreground transition-colors group-hover:text-foreground">
+              <span className="group-open:hidden">Show ▾</span>
+              <span className="hidden group-open:inline">Hide ▴</span>
+            </span>
+          </summary>
+          <div className="space-y-2 px-6 pb-6">
+            <Detail
+              label="Source BOQ"
+              value={sourceBoq ? `${sourceBoq.title} (${sourceBoq.boq_number ?? "—"})` : "—"}
+            />
+            {sourceBoq && (
+              <div className="text-right">
+                <Link
+                  href={`/boqs/${sourceBoq.id}`}
+                  className="text-sm text-primary underline-offset-4 hover:underline"
+                >
+                  Open BOQ · {formatINR(sourceBoq.grand_total)}
+                </Link>
+              </div>
+            )}
+            <Detail
+              label="Submission deadline"
+              value={tender.submission_deadline ? formatDate(tender.submission_deadline) : "Not set"}
+            />
+            <Detail
+              label="Site visit required"
+              value={tender.site_visit_required ? "Yes" : "No"}
+            />
+            <Detail
+              label="Bid bond required"
+              value={
+                tender.bid_bond_required
+                  ? tender.bid_bond_amount != null
+                    ? formatINR(tender.bid_bond_amount)
+                    : "Yes"
+                  : "No"
+              }
+            />
+            {tender.description && (
+              <p className="pt-2 text-sm text-muted-foreground">{tender.description}</p>
+            )}
+          </div>
+        </details>
       </Card>
 
       {status === "cancelled" ? (
@@ -530,6 +560,9 @@ export default async function TenderDetailPage({
           }}
           invitations={invitations}
           contractors={contractors}
+          canAddVendor={
+            profile.role === "admin" || profile.role === "sr_architect"
+          }
         />
       )}
 

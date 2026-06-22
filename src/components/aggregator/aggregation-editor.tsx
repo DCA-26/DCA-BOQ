@@ -26,7 +26,7 @@ import {
 type BadgeVariant = "default" | "secondary" | "success" | "muted" | "destructive";
 const STATUS_VARIANT: Record<BoqStatus, BadgeVariant> = {
   draft: "muted",
-  pending_sr_review: "secondary",
+  pending_sr_review: "destructive",
   revision_required: "destructive",
   sr_approved: "default",
   client_review: "default",
